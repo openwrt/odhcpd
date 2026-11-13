@@ -428,6 +428,8 @@ struct interface {
 	uint32_t ra_sent;
 	enum ra_role ra_role;		// role the RA socket was set up for
 	bool have_link_local;
+	struct ra_pio *pios;		// RA PIOs - RFC9096
+	size_t pio_cnt;
 
 	// DHCPv6 runtime data
 	struct odhcpd_event dhcpv6_event;
@@ -562,8 +564,6 @@ struct interface {
 	size_t dnr_cnt;
 
 	// RA PIO - RFC9096
-	struct ra_pio *pios;
-	size_t pio_cnt;
 	bool pio_update;
 
 	// Hosts file directory, overriding the global one

@@ -427,6 +427,7 @@ struct interface {
 	struct uloop_timeout timer_rs;
 	uint32_t ra_sent;
 	enum ra_role ra_role;		// role the RA socket was set up for
+	bool have_link_local;
 
 	// DHCPv6 runtime data
 	struct odhcpd_event dhcpv6_event;
@@ -495,7 +496,6 @@ struct interface {
 	uint8_t pref64_plc;
 	uint32_t pref64_prefix[3];
 	bool no_dynamic_dhcp;
-	bool have_link_local;
 	uint8_t pio_filter_length;
 	struct in6_addr pio_filter_addr;
 	int default_router;

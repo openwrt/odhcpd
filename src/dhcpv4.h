@@ -181,7 +181,7 @@ struct dhcpv4_dnr {
 	uint16_t priority;
 	uint8_t adn_len;
 	uint8_t body[];
-};
+} _o_packed;
 
 
 /* RFC2132 §3.1/§3.2 (orig. RFC1497): the Pad (0) and End (255) options are

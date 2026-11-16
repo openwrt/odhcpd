@@ -70,6 +70,9 @@ static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_
 				blobmsg_add_string(&b, NULL, "broken-hostname");
 			blobmsg_close_array(&b, m);
 
+			if (c->lease_cfg && c->lease_cfg->uci_section)
+				blobmsg_add_string(&b, "uci-section", c->lease_cfg->uci_section);
+
 			buf = blobmsg_alloc_string_buffer(&b, "address", INET_ADDRSTRLEN);
 			inet_ntop(AF_INET, &c->ipv4, buf, INET_ADDRSTRLEN);
 			blobmsg_add_string_buffer(&b);
@@ -226,6 +229,9 @@ static int handle_dhcpv6_leases(_o_unused struct ubus_context *ctx, _o_unused st
 				blobmsg_add_string(&b, NULL, "static");
 			blobmsg_close_array(&b, m);
 
+			if (a->lease_cfg && a->lease_cfg->uci_section)
+				blobmsg_add_string(&b, "uci-section", a->lease_cfg->uci_section);
+
 			m = blobmsg_open_array(&b, a->flags & OAF_DHCPV6_NA ? "ipv6-addr": "ipv6-prefix");
 			odhcpd_enum_addr6(iface, a, now, dhcpv6_blobmsg_ia_addr, NULL);
 			blobmsg_close_array(&b, m);
@@ -308,7 +314,7 @@ static int handle_add_lease_cfg(_o_unused struct ubus_context *ctx, _o_unused st
 				_o_unused struct ubus_request_data *req, _o_unused const char *method,
 				struct blob_attr *msg)
 {
-	if (!config_set_lease_cfg_from_blobmsg(msg)) {
+	if (!config_set_lease_cfg_from_blobmsg(msg, NULL)) {
 		dhcpv4_check_lease_cfgs();
 		dhcpv6_check_lease_cfgs();
 		return UBUS_STATUS_OK;

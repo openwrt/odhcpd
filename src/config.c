@@ -563,6 +563,7 @@ static void free_lease_cfg(struct lease_cfg *lease_cfg)
 		return;
 
 	free(lease_cfg->hostname);
+	free(lease_cfg->uci_section);
 	free(lease_cfg);
 }
 
@@ -616,7 +617,7 @@ static int cmp_ifname(const void *a, const void *b)
 	return strcmp(*(char * const *)a, *(char * const *)b);
 }
 
-int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba)
+int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_section)
 {
 	struct blob_attr *tb[LEASE_CFG_ATTR_MAX], *c;
 	struct lease_cfg *lease_cfg = NULL;
@@ -719,6 +720,12 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba)
 			goto err;
 	}
 
+	if (uci_section) {
+		lease_cfg->uci_section = strdup(uci_section);
+		if (!lease_cfg->uci_section)
+			goto err;
+	}
+
 	if ((c = tb[LEASE_CFG_ATTR_IPV4])) {
 		const char *ip = blobmsg_get_string(c);
 
@@ -767,7 +774,7 @@ static int set_lease_cfg_from_uci(struct uci_section *s)
 	blob_buf_init(&b, 0);
 	uci_to_blob(&b, s, &lease_cfg_attr_list);
 
-	return config_set_lease_cfg_from_blobmsg(b.head);
+	return config_set_lease_cfg_from_blobmsg(b.head, s->e.name);
 }
 
 /* Parse NTP Options for DHCPv6 Address */
@@ -2037,6 +2044,15 @@ static void lease_cfg_change(struct lease_cfg *lease_cfg_old, struct lease_cfg *
 
 		update = true;
 		renew = true;
+	}
+
+	/* Anonymous UCI sections are named after their position in the file */
+	if ((!!lease_cfg_new->uci_section != !!lease_cfg_old->uci_section) ||
+	    (lease_cfg_new->uci_section &&
+	     strcmp(lease_cfg_new->uci_section, lease_cfg_old->uci_section))) {
+		free(lease_cfg_old->uci_section);
+		lease_cfg_old->uci_section = lease_cfg_new->uci_section;
+		lease_cfg_new->uci_section = NULL;
 	}
 
 	if (lease_cfg_old->leasetime != lease_cfg_new->leasetime) {

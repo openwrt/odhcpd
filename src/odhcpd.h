@@ -325,6 +325,7 @@ struct lease_cfg {
 	char **ifaces;			// sorted interface names
 	uint32_t leasetime;		// duration of granted leases, UINT32_MAX = inf
 	char *hostname;
+	char *uci_section;		// NULL if not from UCI (e.g. ubus)
 	bool ignore4;
 	bool ignore6;
 };
@@ -644,7 +645,7 @@ struct lease_cfg *config_find_lease_cfg_by_hostid(const struct interface *iface,
 						  const uint64_t hostid);
 struct lease_cfg *config_find_lease_cfg_by_ipv4(const struct interface *iface,
 						const struct in_addr ipv4);
-int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba);
+int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_section);
 
 #ifdef WITH_UBUS
 int ubus_init(void);

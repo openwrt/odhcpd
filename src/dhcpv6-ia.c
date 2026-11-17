@@ -841,7 +841,7 @@ static void dhcpv6_lease_add_addr(struct dhcpv6_lease *a, struct in6_addr addr,
 
 static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status,
 		const struct dhcpv6_ia_hdr *ia, struct dhcpv6_lease *a,
-		struct interface *iface, bool request)
+		struct interface *iface, bool request, bool update_lease)
 {
 	struct dhcpv6_ia_hdr o_ia = {
 		.type = ia->type,
@@ -908,8 +908,9 @@ static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status,
 		struct dhcpv6_lease_addr *lease_addrs = NULL;
 
 		/* Remember what the client is given, the interface prefixes can change later */
-		a->addrs_cnt = 0;
-		if (addrlen > 0) {
+		if (update_lease)
+			a->addrs_cnt = 0;
+		if (update_lease && addrlen > 0) {
 			lease_addrs = realloc(a->addrs, addrlen * sizeof(*lease_addrs));
 			if (lease_addrs)
 				a->addrs = lease_addrs;
@@ -1013,11 +1014,11 @@ static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status,
 			}
 		}
 
-		if (!INFINITE_VALID(a->valid_until))
+		if (update_lease && !INFINITE_VALID(a->valid_until))
 			/* UINT32_MAX is RFC defined as infinite lease-time */
 			a->valid_until = (floor_valid_lifetime == UINT32_MAX) ? 0 : floor_valid_lifetime + now;
 
-		if (!INFINITE_VALID(a->preferred_until))
+		if (update_lease && !INFINITE_VALID(a->preferred_until))
 			/* UINT32_MAX is RFC defined as infinite lease-time */
 			a->preferred_until = (floor_preferred_lifetime == UINT32_MAX) ? 0 : floor_preferred_lifetime + now;
 
@@ -1666,20 +1667,25 @@ proceed:
 				first_key_valid = true;
 			}
 
+			/* An Advertise doesn't change an existing binding */
+			bool advertise_bound = hdr->msg_type == DHCPV6_MSG_SOLICIT && !rapid_commit &&
+					       a && a->bound;
+
 			ia_response_len = build_ia(
 				buf, buflen, status, ia, a, iface,
-				hdr->msg_type != DHCPV6_MSG_REBIND);
+				hdr->msg_type != DHCPV6_MSG_REBIND, !advertise_bound);
 
-			/* Was only a solicitation: mark binding for removal in 60 seconds */
 			if (assigned) {
 				switch (hdr->msg_type) {
 				case DHCPV6_MSG_SOLICIT:
 					if (!rapid_commit) {
-						if (a->bound)
-							statefiles_dirty(iface);
-
-						a->bound = false;
-						a->valid_until = now + 60;
+						if (advertise_bound) {
+							/* Restore the state reset when the binding was found */
+							apply_lease(a, true);
+						} else {
+							/* Was only a solicitation: mark binding for removal in 60 seconds */
+							a->valid_until = now + 60;
+						}
 						break;
 					}
 
@@ -1721,13 +1727,13 @@ proceed:
 			/* RENEW / RELEASE / DECLINE require an existing binding */
 			if (!a) {
 				status = DHCPV6_STATUS_NOBINDING;
-				ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false);
+				ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false, true);
 				break;
 			}
 
 			switch (hdr->msg_type) {
 			case DHCPV6_MSG_RENEW:
-				ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false);
+				ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false, true);
 
 				a->bound = true;
 				dhcpv6_set_notify(a, DHCPV6_NOTIFY_LEASE);
@@ -1783,7 +1789,7 @@ proceed:
 		}
 
 		if (hdr->msg_type == DHCPV6_MSG_REBIND && a) {
-			ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false);
+			ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false, true);
 			a->bound = true;
 			dhcpv6_set_notify(a, DHCPV6_NOTIFY_LEASE);
 			apply_lease(a, true);
@@ -1822,7 +1828,7 @@ status:
 	dhcpv6_notify(iface, duid, duid_len, DHCPV6_NOTIFY_LEASE);
 	dhcpv6_notify(iface, duid, duid_len, DHCPV6_NOTIFY_RELEASE);
 
-	/* A solicitation only changes the state files if it unbinds a lease (marked above) */
+	/* An Advertise doesn't change the state files */
 	if (hdr->msg_type != DHCPV6_MSG_SOLICIT || rapid_commit)
 		statefiles_dirty(iface);
 

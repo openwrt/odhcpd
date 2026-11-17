@@ -594,7 +594,7 @@ static void statefiles_write_host_entries(struct write_ctxt *ctxt)
 			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= ctxt->now)
 				continue;
 
-			odhcpd_enum_addr6(iface, lease, ctxt->now, statefiles_write_host6_cb, ctxt);
+			odhcpd_enum_addr6(lease, ctxt->now, statefiles_write_host6_cb, ctxt);
 		}
 
 		statefiles_write_host_regs(ctxt);
@@ -723,7 +723,7 @@ static void statefiles_write_state6(struct write_ctxt *ctxt, struct dhcpv6_lease
 			lease->length);
 	}
 
-	odhcpd_enum_addr6(ctxt->iface, lease, ctxt->now, statefiles_write_state6_addr, ctxt);
+	odhcpd_enum_addr6(lease, ctxt->now, statefiles_write_state6_addr, ctxt);
 
 	if (ctxt->fp)
 		putc('\n', ctxt->fp);

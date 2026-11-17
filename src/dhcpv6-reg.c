@@ -59,7 +59,7 @@ static bool reg_addr6_in_lease(struct interface *iface, const struct in6_addr *a
 		if (duid && (a->duid_len != duid_len || memcmp(a->duid, duid, duid_len)))
 			continue;
 
-		odhcpd_enum_addr6(iface, a, now, reg_match_cb, &m);
+		odhcpd_enum_addr6(a, now, reg_match_cb, &m);
 		if (m.found)
 			return true;
 	}

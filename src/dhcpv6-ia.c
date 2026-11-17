@@ -80,6 +80,7 @@ void dhcpv6_free_lease(struct dhcpv6_lease *a)
 	if (a->fr_cnt)
 		stop_reconf(a);
 
+	free(a->addrs);
 	free(a->hostname);
 	free(a);
 }
@@ -777,6 +778,16 @@ static void valid_until_cb(struct uloop_timeout *event)
 	uloop_timeout_set(event, 1000);
 }
 
+static void dhcpv6_lease_add_addr(struct dhcpv6_lease *a, struct in6_addr addr,
+				  uint32_t preferred_lt, uint32_t valid_lt, time_t now)
+{
+	struct dhcpv6_lease_addr *la = &a->addrs[a->addrs_cnt++];
+
+	la->addr = addr;
+	la->preferred_until = preferred_lt == UINT32_MAX ? 0 : now + preferred_lt;
+	la->valid_until = valid_lt == UINT32_MAX ? 0 : now + valid_lt;
+}
+
 static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status,
 		const struct dhcpv6_ia_hdr *ia, struct dhcpv6_lease *a,
 		struct interface *iface, bool request)
@@ -843,6 +854,15 @@ static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status,
 		struct odhcpd_ipaddr *addrs = iface->addr6;
 		size_t addrlen = iface->addr6_len;
 		size_t m = get_preferred_addr(addrs, addrlen);
+		struct dhcpv6_lease_addr *lease_addrs = NULL;
+
+		/* Remember what the client is given, the interface prefixes can change later */
+		a->addrs_cnt = 0;
+		if (addrlen > 0) {
+			lease_addrs = realloc(a->addrs, addrlen * sizeof(*lease_addrs));
+			if (lease_addrs)
+				a->addrs = lease_addrs;
+		}
 
 		for (size_t i = 0; i < addrlen; ++i) {
 			uint32_t prefix_preferred_lt, prefix_valid_lt;
@@ -903,6 +923,10 @@ static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status,
 
 				memcpy(buf + ia_len, &o_ia_p, sizeof(o_ia_p));
 				ia_len += sizeof(o_ia_p);
+
+				if (lease_addrs)
+					dhcpv6_lease_add_addr(a, o_ia_p.addr, prefix_preferred_lt,
+							      prefix_valid_lt, now);
 			}
 
 			if (a->flags & OAF_DHCPV6_NA) {
@@ -922,6 +946,10 @@ static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status,
 
 				memcpy(buf + ia_len, &o_ia_a, sizeof(o_ia_a));
 				ia_len += sizeof(o_ia_a);
+
+				if (lease_addrs)
+					dhcpv6_lease_add_addr(a, o_ia_a.addr, prefix_preferred_lt,
+							      prefix_valid_lt, now);
 			}
 
 			/* Calculate T1 / T2 based on non-deprecated addresses */
@@ -1122,7 +1150,7 @@ static void dhcpv6_log(uint8_t msgtype, struct interface *iface, time_t now,
 					.buf_len = sizeof(leasebuf),
 					.buf_idx = 0 };
 
-		odhcpd_enum_addr6(iface, a, now, dhcpv6_log_ia_addr, &ctxt);
+		odhcpd_enum_addr6(a, now, dhcpv6_log_ia_addr, &ctxt);
 	}
 
 	info("DHCPV6 %s %s from %s on %s: %s%s", type, (is_pd) ? "IA_PD" : "IA_NA",

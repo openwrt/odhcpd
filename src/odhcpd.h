@@ -274,6 +274,12 @@ struct dhcpv4_lease {
 	uint8_t duid[];
 };
 
+struct dhcpv6_lease_addr {
+	struct in6_addr addr;
+	time_t preferred_until;
+	time_t valid_until;
+};
+
 struct dhcpv6_lease {
 	struct list_head head;
 	struct list_head lease_cfg_list;
@@ -296,6 +302,10 @@ struct dhcpv6_lease {
 		uint32_t assigned_subnet_id;
 	};
 	uint8_t length; // length == 128 -> IA_NA, length <= 64 -> IA_PD
+
+	/* The addresses/prefixes (of the above length) last sent to the client */
+	struct dhcpv6_lease_addr *addrs;
+	size_t addrs_cnt;
 
 	unsigned int flags;
 	bool bound;				// the lease has been accepted by the client
@@ -614,8 +624,8 @@ typedef void (*odhcpd_enum_addr6_cb_t)(struct dhcpv6_lease *lease,
 				       struct in6_addr *addr, uint8_t prefix_len,
 				       uint32_t pref, uint32_t valid,
 				       void *arg);
-void odhcpd_enum_addr6(struct interface *iface, struct dhcpv6_lease *lease,
-		       time_t now, odhcpd_enum_addr6_cb_t func, void *arg);
+void odhcpd_enum_addr6(struct dhcpv6_lease *lease, time_t now,
+		       odhcpd_enum_addr6_cb_t func, void *arg);
 int odhcpd_parse_addr6_prefix(const char *str, struct in6_addr *addr, uint8_t *prefix);
 bool odhcpd_hostname_valid(const char *name);
 

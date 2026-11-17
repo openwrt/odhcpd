@@ -479,16 +479,16 @@ static const struct blobmsg_policy obj_attrs[OBJ_ATTR_MAX] = {
 	[OBJ_ATTR_PATH] = { .name = "path", .type = BLOBMSG_TYPE_STRING },
 };
 
-void ubus_bcast_dhcpv4_event(const char *type, const char *iface,
-			     const struct dhcpv4_lease *lease)
+void ubus_bcast_dhcpv4_event(const char *type, const struct dhcpv4_lease *lease)
 {
 	char ipv4_str[INET_ADDRSTRLEN];
 
-	if (!ubus || !main_object.has_subscribers || !iface)
+	if (!ubus || !main_object.has_subscribers)
 		return;
 
 	blob_buf_init(&b, 0);
-	blobmsg_add_string(&b, "interface", iface);
+	blobmsg_add_string(&b, "interface", lease->iface->name);
+	blobmsg_add_string(&b, "device", lease->iface->ifname);
 	blobmsg_add_string(&b, "ipv4", inet_ntop(AF_INET, &lease->ipv4, ipv4_str, sizeof(ipv4_str)));
 	blobmsg_add_string(&b, "mac", odhcpd_print_mac(lease->hwaddr, sizeof(lease->hwaddr)));
 	if (lease->hostname)

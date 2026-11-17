@@ -178,15 +178,21 @@ odhcpd currently exposes the following methods under the `dhcp` object path:
 These can be called by running e.g. `ubus call dhcp ipv6leases` on your OpenWrt
 device.
 
-odhcpd currently broadcasts the following events via ubus:
+odhcpd sends the following notifications to the subscribers of the `dhcp`
+object:
 
 | Name		| Parameters			| Description	|
 | :------------ | :----------------------------	| :------------ |
-| `dhcp.lease4`	| `mac,ip,name,interface`	| A new DHCPv4 lease has been created |
-| `dhcp.release4`| `mac,ip,name,interface`	| A DHCPv4 lease has been released by a client |
-| `dhcp.expire4`| `mac,ip,name,interface`	| A DHCPv4 lease has expired |
+| `dhcp.lease4`	| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been assigned or renewed |
+| `dhcp.release4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been released by a client |
+| `dhcp.expire4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has expired |
 
-These can be observed by running e.g. `ubus listen dhcp` on your OpenWrt device.
+`interface` is the logical interface name (e.g. `lan`) and `device` the name of
+the network device (e.g. `br-lan`). `hostname` is only included if known,
+`duid` and `iaid` only if the client used a DUID-based client identifier.
+
+These can be observed by running e.g. `ubus subscribe dhcp` on your OpenWrt
+device.
 
 Whenever the hostnames/addresses of the leases change (i.e. when the hosts
 files are rewritten), odhcpd also sends a `dhcp.hosts.update` event without

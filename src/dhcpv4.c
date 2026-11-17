@@ -673,7 +673,7 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 		if (!lease)
 			return NULL;
 
-		ubus_bcast_dhcpv4_event("dhcp.release4", iface->ifname, lease);
+		ubus_bcast_dhcpv4_event("dhcp.release4", lease);
                 dhcpv4_free_lease(lease);
                 lease = NULL;
 		break;
@@ -1487,7 +1487,7 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 	}
 
 	if (reply_msg.data == DHCPV4_MSG_ACK && lease)
-		ubus_bcast_dhcpv4_event("dhcp.lease4", iface->ifname, lease);
+		ubus_bcast_dhcpv4_event("dhcp.lease4", lease);
 }
 
 /* Handler for DHCPv4 messages */
@@ -1836,7 +1836,7 @@ static void dhcpv4_valid_until_cb(struct uloop_timeout *event)
 		/* dhcpv4_free_lease() marks the state files for writing */
 		avl_for_each_element_safe(&iface->dhcpv4_leases, lease, iface_avl, tmp) {
 			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until < now) {
-				ubus_bcast_dhcpv4_event("dhcp.expire4", iface->ifname, lease);
+				ubus_bcast_dhcpv4_event("dhcp.expire4", lease);
 				dhcpv4_free_lease(lease);
 			}
 		}

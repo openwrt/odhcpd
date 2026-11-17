@@ -305,7 +305,7 @@ static void dhcpv4_fr_timer(struct uloop_timeout *event)
 		lease->fr_cnt++;
 	} else if (lease->removing) {
 		/* The client didn't react, it's probably gone */
-		dhcpv4_free_lease(lease);
+		dhcpv4_end_lease(lease);
 	} else
 		dhcpv4_fr_stop(lease);
 }
@@ -394,7 +394,7 @@ void dhcpv4_lease_cfg_changed(struct dhcpv4_lease *lease, bool addr_changed)
 	}
 
 	if (!reconf) {
-		dhcpv4_free_lease(lease);
+		dhcpv4_end_lease(lease);
 		return;
 	}
 
@@ -439,6 +439,18 @@ void dhcpv4_check_lease_cfgs(void)
 						  lease_cfg->ipv4.s_addr != lease->ipv4.s_addr));
 		}
 	}
+}
+
+/* Free a lease which is removed before it has ended, announcing its end if it is bound */
+void dhcpv4_end_lease(struct dhcpv4_lease *lease)
+{
+	if (!lease)
+		return;
+
+	if (lease->bound)
+		ubus_bcast_dhcpv4_event("dhcp.expire4", lease);
+
+	dhcpv4_free_lease(lease);
 }
 
 static struct dhcpv4_lease *
@@ -637,7 +649,7 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 	 */
 	if (lease && lease->removing &&
 	    (req_msg == DHCPV4_MSG_DISCOVER || req_msg == DHCPV4_MSG_REQUEST)) {
-		dhcpv4_free_lease(lease);
+		dhcpv4_end_lease(lease);
 		lease = NULL;
 
 		/* RFC3203, §2.2: NAK the renewal, the client starts over */
@@ -654,10 +666,10 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 	 * hwaddrs in order to take over the IP address.
 	 */
 	if (lease_cfg && !lease && (req_msg == DHCPV4_MSG_DISCOVER || req_msg == DHCPV4_MSG_REQUEST))
-		dhcpv4_free_lease(lease_cfg->dhcpv4_lease);
+		dhcpv4_end_lease(lease_cfg->dhcpv4_lease);
 
 	if (lease_cfg && lease && lease->lease_cfg != lease_cfg) {
-		dhcpv4_free_lease(lease);
+		dhcpv4_end_lease(lease);
 		lease = NULL;
 	}
 
@@ -683,6 +695,10 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 		if (!lease)
 			return NULL;
 
+		/* Announce it now, the MAC address of a dynamic lease is cleared below */
+		if (lease->bound)
+			ubus_bcast_dhcpv4_event("dhcp.release4", lease);
+
 		lease->bound = false;
 
 		if (!lease->lease_cfg || lease->lease_cfg->ipv4.s_addr != lease->ipv4.s_addr) {
@@ -702,11 +718,15 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 		if (lease && !lease->lease_cfg &&
 		    ((lease->ipv4.s_addr & iface->dhcpv4_own_ip.netmask) !=
 		     (iface->dhcpv4_start_ip.s_addr & iface->dhcpv4_own_ip.netmask))) {
+			struct in_addr old_ipv4 = lease->ipv4;
+
 			/* Try to reassign to an address that is in-scope */
 			avl_delete(&iface->dhcpv4_leases, &lease->iface_avl);
 			lease->ipv4.s_addr = INADDR_ANY;
 			if (!dhcpv4_assign(iface, lease, req_addr)) {
-				dhcpv4_free_lease(lease);
+				/* Announce the end of the lease with its old address */
+				lease->ipv4 = old_ipv4;
+				dhcpv4_end_lease(lease);
 				lease = NULL;
 				break;
 			}
@@ -1621,7 +1641,7 @@ void dhcpv4_free_leases(struct interface *iface)
 	struct dhcpv4_lease *lease, *tmp;
 
 	avl_for_each_element_safe(&iface->dhcpv4_leases, lease, iface_avl, tmp)
-		dhcpv4_free_lease(lease);
+		dhcpv4_end_lease(lease);
 }
 
 bool dhcpv4_setup_interface(struct interface *iface, bool enable)

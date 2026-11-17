@@ -188,10 +188,10 @@ object:
 
 | Name		| Parameters			| Description	|
 | :------------ | :----------------------------	| :------------ |
-| `dhcp.lease4`	| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been assigned or renewed |
+| `dhcp.lease4`	| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been assigned, renewed or changed (e.g. its hostname) |
 | `dhcp.release4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been released or declined by a client |
 | `dhcp.expire4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has expired or has been removed |
-| `dhcp.lease6`	| `interface,device,duid,hostname,ias,updated` | DHCPv6 leases of a client have been assigned or renewed |
+| `dhcp.lease6`	| `interface,device,duid,hostname,ias,updated` | DHCPv6 leases of a client have been assigned, renewed or changed (e.g. their hostname) |
 | `dhcp.release6`| `interface,device,duid,hostname,ias,released` | DHCPv6 leases of a client have been released or declined by the client |
 | `dhcp.expire6`| `interface,device,duid,hostname,ias,expired` | DHCPv6 leases of a client have expired or have been removed |
 

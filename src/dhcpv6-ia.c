@@ -809,6 +809,16 @@ static void dhcpv6_notify(struct interface *iface, const uint8_t *duid, uint16_t
 	}
 }
 
+/* Announce a change of a bound lease (e.g. of its hostname) */
+void dhcpv6_announce_lease(struct dhcpv6_lease *a)
+{
+	if (!a->bound || a->ended || a->duid_len == 0)
+		return;
+
+	dhcpv6_set_notify(a, DHCPV6_NOTIFY_LEASE);
+	dhcpv6_notify(a->iface, a->duid, a->duid_len, DHCPV6_NOTIFY_LEASE);
+}
+
 /* Free a lease which is removed before it has ended, announcing its end if it is bound */
 void dhcpv6_end_lease(struct dhcpv6_lease *a)
 {

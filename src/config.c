@@ -1945,12 +1945,22 @@ static void lease_cfg_update_duid_recs(struct lease_cfg *lease_cfg)
 	}
 }
 
+static bool lease_cfg_hostname_changed(const struct lease_cfg *lease_cfg, const char *hostname)
+{
+	if (!lease_cfg->hostname || !hostname)
+		return lease_cfg->hostname != hostname;
+
+	return strcmp(lease_cfg->hostname, hostname);
+}
+
 static void lease_cfg_update_leases(struct lease_cfg *lease_cfg)
 {
 	struct dhcpv4_lease *lease4 = lease_cfg->dhcpv4_lease;
 	struct dhcpv6_lease *lease6;
 
 	if (lease4) {
+		bool changed = lease_cfg_hostname_changed(lease_cfg, lease4->hostname);
+
 		free(lease4->hostname);
 		lease4->hostname = NULL;
 
@@ -1958,9 +1968,14 @@ static void lease_cfg_update_leases(struct lease_cfg *lease_cfg)
 			lease4->hostname = strdup(lease_cfg->hostname);
 			lease4->hostname_valid = true;
 		}
+
+		if (changed && lease4->bound)
+			ubus_bcast_dhcpv4_event("dhcp.lease4", lease4);
 	}
 
 	list_for_each_entry(lease6, &lease_cfg->dhcpv6_leases, lease_cfg_list) {
+		bool changed = lease_cfg_hostname_changed(lease_cfg, lease6->hostname);
+
 		free(lease6->hostname);
 		lease6->hostname = NULL;
 
@@ -1970,6 +1985,9 @@ static void lease_cfg_update_leases(struct lease_cfg *lease_cfg)
 		}
 
 		lease6->leasetime = lease_cfg->leasetime;
+
+		if (changed)
+			dhcpv6_announce_lease(lease6);
 	}
 }
 

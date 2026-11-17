@@ -191,10 +191,32 @@ object:
 | `dhcp.lease4`	| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been assigned or renewed |
 | `dhcp.release4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been released by a client |
 | `dhcp.expire4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has expired |
+| `dhcp.lease6`	| `interface,device,duid,hostname,ias,updated` | DHCPv6 leases of a client have been assigned or renewed |
+| `dhcp.release6`| `interface,device,duid,hostname,ias,released` | DHCPv6 leases of a client have been released by the client |
+| `dhcp.expire6`| `interface,device,duid,hostname,ias,expired` | DHCPv6 leases of a client have expired |
 
 `interface` is the logical interface name (e.g. `lan`) and `device` the name of
 the network device (e.g. `br-lan`). `hostname` is only included if known,
-`duid` and `iaid` only if the client used a DUID-based client identifier.
+`duid` and `iaid` of DHCPv4 leases only if the client used a DUID-based client
+identifier.
+
+The DHCPv6 notifications are sent once per client (`duid`) and interface, e.g.
+once per handled message. `ias` lists all current leases (IA_NA/IA_PD) of the
+client on that interface (empty if it has none left), `updated`, `released` or
+`expired` the leases the notification is about. Each lease is a table with
+`iaid` and `ipv6-addr` (IA_NA) or `ipv6-prefix` (IA_PD), the list of the
+addresses/prefixes (`address`, and `prefix-length` for prefixes) last sent to
+the client:
+
+```
+{ "dhcp.lease6": { "interface": "lan", "device": "br-lan",
+                   "duid": "00030001020000000042", "hostname": "foo",
+                   "ias": [ { "iaid": 1, "ipv6-addr": [ { "address": "fd00::abc" } ] },
+                            { "iaid": 1, "ipv6-prefix": [ { "address": "fd00:0:0:10::",
+                                                            "prefix-length": 62 } ] } ],
+                   "updated": [ { "iaid": 1, "ipv6-prefix": [ { "address": "fd00:0:0:10::",
+                                                                "prefix-length": 62 } ] } ] } }
+```
 
 These can be observed by running e.g. `ubus subscribe dhcp` on your OpenWrt
 device.

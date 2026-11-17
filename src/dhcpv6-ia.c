@@ -40,6 +40,13 @@ static void start_reconf(struct dhcpv6_lease *a);
 static void stop_reconf(struct dhcpv6_lease *a);
 static void valid_until_cb(struct uloop_timeout *event);
 
+/* Mark a lease for a ubus notification, unless nobody listens */
+static inline void dhcpv6_set_notify(struct dhcpv6_lease *a, enum dhcpv6_notify notify)
+{
+	if (ubus_dhcp_subscribed())
+		a->notify = notify;
+}
+
 static struct netevent_handler dhcpv6_netevent_handler = { .cb = dhcpv6_netevent_cb, };
 static struct uloop_timeout valid_until_timeout = {.cb = valid_until_cb};
 static uint32_t serial = 0;
@@ -754,6 +761,36 @@ void dhcpv6_check_lease_cfgs(void)
 	}
 }
 
+/* Send the pending ubus notification of the given kind about the leases of a client (DUID) */
+static void dhcpv6_notify(struct interface *iface, const uint8_t *duid, uint16_t duid_len,
+			  enum dhcpv6_notify notify)
+{
+	struct dhcpv6_lease *a;
+	bool pending = false;
+
+	if (!ubus_dhcp_subscribed())
+		return;
+
+	list_for_each_entry(a, &iface->ia_assignments, head) {
+		if (a->notify == notify && a->duid_len == duid_len &&
+		    !memcmp(a->duid, duid, duid_len)) {
+			pending = true;
+			break;
+		}
+	}
+
+	if (!pending)
+		return;
+
+	ubus_bcast_dhcpv6_event(iface, duid, duid_len, notify);
+
+	list_for_each_entry(a, &iface->ia_assignments, head) {
+		if (a->notify == notify && a->duid_len == duid_len &&
+		    !memcmp(a->duid, duid, duid_len))
+			a->notify = DHCPV6_NOTIFY_NONE;
+	}
+}
+
 static void valid_until_cb(struct uloop_timeout *event)
 {
 	struct interface *iface;
@@ -764,6 +801,20 @@ static void valid_until_cb(struct uloop_timeout *event)
 
 		if (iface->dhcpv6 != MODE_SERVER)
 			continue;
+
+		/* One notification per client about all of its expired leases */
+		list_for_each_entry(a, &iface->ia_assignments, head) {
+			if (a->duid_len > 0 && !INFINITE_VALID(a->valid_until) && a->valid_until < now &&
+			    a->bound && !a->ended) {
+				a->ended = true;
+				dhcpv6_set_notify(a, DHCPV6_NOTIFY_EXPIRE);
+			}
+		}
+
+		list_for_each_entry(a, &iface->ia_assignments, head) {
+			if (a->notify == DHCPV6_NOTIFY_EXPIRE)
+				dhcpv6_notify(iface, a->duid, a->duid_len, DHCPV6_NOTIFY_EXPIRE);
+		}
 
 		list_for_each_entry_safe(a, n, &iface->ia_assignments, head) {
 			/* dhcpv6_free_lease() marks the state files for writing */
@@ -1648,6 +1699,7 @@ proceed:
 
 					a->accept_fr_nonce = accept_reconf;
 					a->bound = true;
+					dhcpv6_set_notify(a, DHCPV6_NOTIFY_LEASE);
 					apply_lease(a, true);
 					break;
 
@@ -1678,10 +1730,16 @@ proceed:
 				ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false);
 
 				a->bound = true;
+				dhcpv6_set_notify(a, DHCPV6_NOTIFY_LEASE);
 				apply_lease(a, true);
 				break;
 
 			case DHCPV6_MSG_RELEASE:
+				if (a->bound && !a->ended) {
+					a->ended = true;
+					dhcpv6_set_notify(a, DHCPV6_NOTIFY_RELEASE);
+				}
+
 				/* Immediately expire the lease */
 				a->valid_until = now - 1;
 				break;
@@ -1727,6 +1785,7 @@ proceed:
 		if (hdr->msg_type == DHCPV6_MSG_REBIND && a) {
 			ia_response_len = build_ia(buf, buflen, status, ia, a, iface, false);
 			a->bound = true;
+			dhcpv6_set_notify(a, DHCPV6_NOTIFY_LEASE);
 			apply_lease(a, true);
 		}
 
@@ -1758,6 +1817,10 @@ status:
 	default:
 		break;
 	}
+
+	/* One notification per message about all of the client's leases it concerned */
+	dhcpv6_notify(iface, duid, duid_len, DHCPV6_NOTIFY_LEASE);
+	dhcpv6_notify(iface, duid, duid_len, DHCPV6_NOTIFY_RELEASE);
 
 	/* A solicitation only changes the state files if it unbinds a lease (marked above) */
 	if (hdr->msg_type != DHCPV6_MSG_SOLICIT || rapid_commit)

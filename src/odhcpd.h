@@ -274,6 +274,13 @@ struct dhcpv4_lease {
 	uint8_t duid[];
 };
 
+enum dhcpv6_notify {
+	DHCPV6_NOTIFY_NONE,
+	DHCPV6_NOTIFY_LEASE,
+	DHCPV6_NOTIFY_RELEASE,
+	DHCPV6_NOTIFY_EXPIRE,
+};
+
 struct dhcpv6_lease_addr {
 	struct in6_addr addr;
 	time_t preferred_until;
@@ -310,6 +317,8 @@ struct dhcpv6_lease {
 	unsigned int flags;
 	bool bound;				// the lease has been accepted by the client
 	bool removing;				// remove the lease when the client renews
+	bool ended;				// the end of the lease has been announced
+	enum dhcpv6_notify notify;		// pending ubus notification about this lease
 	uint32_t leasetime;
 	char *hostname;
 	bool hostname_valid;			// is the hostname one or more valid DNS labels?
@@ -662,7 +671,10 @@ int ubus_init(void);
 const char* ubus_get_ifname(const char *name);
 void ubus_apply_network(void);
 bool ubus_has_prefix(const char *name, const char *ifname);
+bool ubus_dhcp_subscribed(void);
 void ubus_bcast_dhcpv4_event(const char *type, const struct dhcpv4_lease *lease);
+void ubus_bcast_dhcpv6_event(struct interface *iface, const uint8_t *duid, size_t duid_len,
+			     enum dhcpv6_notify notify);
 void ubus_bcast_hosts_update(void);
 #else
 static inline int ubus_init(void)
@@ -685,8 +697,20 @@ static inline bool ubus_has_prefix(const char *name, const char *ifname)
 	return false;
 }
 
+static inline bool ubus_dhcp_subscribed(void)
+{
+	return false;
+}
+
 static inline
 void ubus_bcast_dhcpv4_event(const char *type, const struct dhcpv4_lease *lease)
+{
+	return;
+}
+
+static inline
+void ubus_bcast_dhcpv6_event(struct interface *iface, const uint8_t *duid, size_t duid_len,
+			     enum dhcpv6_notify notify)
 {
 	return;
 }

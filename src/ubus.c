@@ -490,11 +490,17 @@ static const struct blobmsg_policy obj_attrs[OBJ_ATTR_MAX] = {
 	[OBJ_ATTR_PATH] = { .name = "path", .type = BLOBMSG_TYPE_STRING },
 };
 
+/* Return true if anyone subscribed to the dhcp object's notifications */
+bool ubus_dhcp_subscribed(void)
+{
+	return ubus && main_object.has_subscribers;
+}
+
 void ubus_bcast_dhcpv4_event(const char *type, const struct dhcpv4_lease *lease)
 {
 	char ipv4_str[INET_ADDRSTRLEN];
 
-	if (!ubus || !main_object.has_subscribers)
+	if (!ubus_dhcp_subscribed())
 		return;
 
 	blob_buf_init(&b, 0);
@@ -512,6 +518,115 @@ void ubus_bcast_dhcpv4_event(const char *type, const struct dhcpv4_lease *lease)
 	}
 
 	ubus_notify(ubus, &main_object, type, b.head, -1);
+}
+
+static void dhcpv6_event_addr(_o_unused struct dhcpv6_lease *lease, struct in6_addr *addr,
+			      uint8_t prefix_len, _o_unused uint32_t pref_lt,
+			      _o_unused uint32_t valid_lt, _o_unused void *arg)
+{
+	void *e = blobmsg_open_table(&b, NULL);
+	char *buf = blobmsg_alloc_string_buffer(&b, "address", INET6_ADDRSTRLEN);
+
+	inet_ntop(AF_INET6, addr, buf, INET6_ADDRSTRLEN);
+	blobmsg_add_string_buffer(&b);
+
+	if (prefix_len != 128)
+		blobmsg_add_u32(&b, "prefix-length", prefix_len);
+
+	blobmsg_close_table(&b, e);
+}
+
+static bool dhcpv6_event_client_lease(const struct dhcpv6_lease *a, const uint8_t *duid,
+				      size_t duid_len)
+{
+	return a->duid_len == duid_len && !memcmp(a->duid, duid, duid_len);
+}
+
+static void dhcpv6_event_leases(const char *name, struct interface *iface, const uint8_t *duid,
+				size_t duid_len, enum dhcpv6_notify notify, time_t now)
+{
+	struct dhcpv6_lease *a;
+	void *l = blobmsg_open_array(&b, name);
+
+	list_for_each_entry(a, &iface->ia_assignments, head) {
+		void *t, *m;
+
+		if (!dhcpv6_event_client_lease(a, duid, duid_len))
+			continue;
+
+		if (notify != DHCPV6_NOTIFY_NONE) {
+			if (a->notify != notify)
+				continue;
+		} else if (!a->bound || a->ended ||
+			   (!INFINITE_VALID(a->valid_until) && a->valid_until < now)) {
+			continue;
+		}
+
+		t = blobmsg_open_table(&b, NULL);
+		blobmsg_add_u32(&b, "iaid", ntohl(a->iaid));
+		m = blobmsg_open_array(&b, a->flags & OAF_DHCPV6_NA ? "ipv6-addr" : "ipv6-prefix");
+
+		odhcpd_enum_addr6(a, now, dhcpv6_event_addr, NULL);
+		blobmsg_close_array(&b, m);
+		blobmsg_close_table(&b, t);
+	}
+
+	blobmsg_close_array(&b, l);
+}
+
+/*
+ * Notify about the DHCPv6 leases of a client (DUID) on an interface: "ias" lists all of its
+ * current leases, "updated"/"released"/"expired" the leases with a pending notification of
+ * that kind.
+ */
+void ubus_bcast_dhcpv6_event(struct interface *iface, const uint8_t *duid, size_t duid_len,
+			     enum dhcpv6_notify notify)
+{
+	static const char * const types[] = {
+		[DHCPV6_NOTIFY_LEASE] = "dhcp.lease6",
+		[DHCPV6_NOTIFY_RELEASE] = "dhcp.release6",
+		[DHCPV6_NOTIFY_EXPIRE] = "dhcp.expire6",
+	};
+	static const char * const changes[] = {
+		[DHCPV6_NOTIFY_LEASE] = "updated",
+		[DHCPV6_NOTIFY_RELEASE] = "released",
+		[DHCPV6_NOTIFY_EXPIRE] = "expired",
+	};
+	const char *hostname = NULL;
+	struct dhcpv6_lease *a;
+	time_t now = odhcpd_time();
+	char *buf;
+
+	if (!ubus_dhcp_subscribed() || notify == DHCPV6_NOTIFY_NONE)
+		return;
+
+	list_for_each_entry(a, &iface->ia_assignments, head) {
+		if (!a->hostname || !dhcpv6_event_client_lease(a, duid, duid_len))
+			continue;
+
+		/* Prefer the hostname of a lease the notification is about */
+		if (!hostname || a->notify == notify)
+			hostname = a->hostname;
+
+		if (a->notify == notify)
+			break;
+	}
+
+	blob_buf_init(&b, 0);
+	blobmsg_add_string(&b, "interface", iface->name);
+	blobmsg_add_string(&b, "device", iface->ifname);
+
+	buf = blobmsg_alloc_string_buffer(&b, "duid", DUID_HEXSTRLEN + 1);
+	odhcpd_hexlify(buf, duid, duid_len);
+	blobmsg_add_string_buffer(&b);
+
+	if (hostname)
+		blobmsg_add_string(&b, "hostname", hostname);
+
+	dhcpv6_event_leases("ias", iface, duid, duid_len, DHCPV6_NOTIFY_NONE, now);
+	dhcpv6_event_leases(changes[notify], iface, duid, duid_len, notify, now);
+
+	ubus_notify(ubus, &main_object, types[notify], b.head, -1);
 }
 
 /*

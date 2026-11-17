@@ -178,7 +178,6 @@ enum {
 	IOV_DEST,
 	IOV_CLIENTID,
 	IOV_MAXRT,
-#define IOV_STAT IOV_MAXRT
 	IOV_RAPID_COMMIT,
 	IOV_DNS,
 	IOV_DNS_ADDR,
@@ -471,13 +470,6 @@ static void handle_client_request(void *addr, void *data, size_t len,
 	struct _o_packed {
 		uint16_t type;
 		uint16_t len;
-		uint16_t value;
-	} stat = {htons(DHCPV6_OPT_STATUS), htons(sizeof(stat) - DHCPV6_OPT_HDR_SIZE),
-			htons(DHCPV6_STATUS_USEMULTICAST)};
-
-	struct _o_packed {
-		uint16_t type;
-		uint16_t len;
 		uint32_t value;
 	} refresh = {htons(DHCPV6_OPT_INFO_REFRESH), htons(sizeof(uint32_t)),
 			htonl(600)};
@@ -746,9 +738,11 @@ static void handle_client_request(void *addr, void *data, size_t len,
 			return;
 	}
 
-	if (!IN6_IS_ADDR_MULTICAST((struct in6_addr *)dest_addr) && iov[IOV_NESTED].iov_len == 0 &&
-	    (hdr->msg_type == DHCPV6_MSG_SOLICIT || hdr->msg_type == DHCPV6_MSG_CONFIRM ||
-	     hdr->msg_type == DHCPV6_MSG_REBIND || hdr->msg_type == DHCPV6_MSG_INFORMATION_REQUEST))
+	/*
+	 * Ignore unicast client messages, clients always multicast (RFC9915, §16). This includes
+	 * DHCPv4-query: we only advertise the multicast address for it (RFC7341, §7.2).
+	 */
+	if (!IN6_IS_ADDR_MULTICAST((struct in6_addr *)dest_addr) && iov[IOV_NESTED].iov_len == 0)
 		return;
 
 	memcpy(dest.tr_id, hdr->transaction_id, sizeof(dest.tr_id));
@@ -822,19 +816,6 @@ static void handle_client_request(void *addr, void *data, size_t len,
 	if (dest.serverid_length == clientid.len &&
 	    !memcmp(clientid.buf, dest.serverid_buf, ntohs(dest.serverid_length))) {
 		/* Bail if we are in a network loop where we talk with ourself */
-		return;
-	}
-
-	if (!IN6_IS_ADDR_MULTICAST((struct in6_addr *)dest_addr) && iov[IOV_NESTED].iov_len == 0 &&
-	    (hdr->msg_type == DHCPV6_MSG_REQUEST || hdr->msg_type == DHCPV6_MSG_RENEW ||
-	     hdr->msg_type == DHCPV6_MSG_RELEASE || hdr->msg_type == DHCPV6_MSG_DECLINE)) {
-		iov[IOV_STAT].iov_base = &stat;
-		iov[IOV_STAT].iov_len = sizeof(stat);
-
-		for (ssize_t i = IOV_STAT + 1; i < IOV_TOTAL; ++i)
-			iov[i].iov_len = 0;
-
-		odhcpd_send(iface->dhcpv6_event.uloop.fd, addr, iov, ARRAY_SIZE(iov), iface);
 		return;
 	}
 

@@ -673,7 +673,8 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 		if (!lease)
 			return NULL;
 
-		ubus_bcast_dhcpv4_event("dhcp.release4", lease);
+		if (lease->bound)
+			ubus_bcast_dhcpv4_event("dhcp.release4", lease);
                 dhcpv4_free_lease(lease);
                 lease = NULL;
 		break;
@@ -1834,7 +1835,8 @@ static void dhcpv4_valid_until_cb(struct uloop_timeout *event)
 		/* dhcpv4_free_lease() marks the state files for writing */
 		avl_for_each_element_safe(&iface->dhcpv4_leases, lease, iface_avl, tmp) {
 			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until < now) {
-				ubus_bcast_dhcpv4_event("dhcp.expire4", lease);
+				if (lease->bound)
+					ubus_bcast_dhcpv4_event("dhcp.expire4", lease);
 				dhcpv4_free_lease(lease);
 			}
 		}

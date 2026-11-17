@@ -38,6 +38,8 @@ static void set_border_assignment_size(struct interface *iface, struct dhcpv6_le
 static void handle_addrlist_change(struct netevent_handler_info *info);
 static void start_reconf(struct dhcpv6_lease *a);
 static void stop_reconf(struct dhcpv6_lease *a);
+static void dhcpv6_notify(struct interface *iface, const uint8_t *duid, uint16_t duid_len,
+			  enum dhcpv6_notify notify);
 static void valid_until_cb(struct uloop_timeout *event);
 
 /* Mark a lease for a ubus notification, unless nobody listens */
@@ -124,6 +126,19 @@ int dhcpv6_ia_setup_interface(struct interface *iface, bool enable)
 		set_border_assignment_size(iface, border);
 	} else {
 		struct dhcpv6_lease *c;
+
+		/* One notification per client about the end of all of its leases */
+		list_for_each_entry(c, &iface->ia_assignments, head) {
+			if (c->bound && !c->ended && c->duid_len > 0) {
+				c->ended = true;
+				dhcpv6_set_notify(c, DHCPV6_NOTIFY_EXPIRE);
+			}
+		}
+
+		list_for_each_entry(c, &iface->ia_assignments, head) {
+			if (c->notify == DHCPV6_NOTIFY_EXPIRE)
+				dhcpv6_notify(iface, c->duid, c->duid_len, DHCPV6_NOTIFY_EXPIRE);
+		}
 
 		while (!list_empty(&iface->ia_assignments)) {
 			c = list_first_entry(&iface->ia_assignments, struct dhcpv6_lease, head);
@@ -625,8 +640,11 @@ static void handle_addrlist_change(struct netevent_handler_info *info)
 	while (!list_empty(&reassign)) {
 		c = list_first_entry(&reassign, struct dhcpv6_lease, head);
 		list_del_init(&c->head);
-		if (!assign_pd(iface, c))
-			dhcpv6_free_lease(c);
+		if (!assign_pd(iface, c)) {
+			/* The client's leases are looked up on the interface to announce its end */
+			list_add(&c->head, &iface->ia_assignments);
+			dhcpv6_end_lease(c);
+		}
 	}
 
 	iface->addr6_db_check = true;
@@ -670,7 +688,7 @@ static void stop_reconf(struct dhcpv6_lease *a)
 
 static void finish_removal(struct dhcpv6_lease *a)
 {
-	dhcpv6_free_lease(a);
+	dhcpv6_end_lease(a);
 }
 
 /*
@@ -789,6 +807,21 @@ static void dhcpv6_notify(struct interface *iface, const uint8_t *duid, uint16_t
 		    !memcmp(a->duid, duid, duid_len))
 			a->notify = DHCPV6_NOTIFY_NONE;
 	}
+}
+
+/* Free a lease which is removed before it has ended, announcing its end if it is bound */
+void dhcpv6_end_lease(struct dhcpv6_lease *a)
+{
+	if (!a)
+		return;
+
+	if (a->bound && !a->ended && a->duid_len > 0) {
+		a->ended = true;
+		dhcpv6_set_notify(a, DHCPV6_NOTIFY_EXPIRE);
+		dhcpv6_notify(a->iface, a->duid, a->duid_len, DHCPV6_NOTIFY_EXPIRE);
+	}
+
+	dhcpv6_free_lease(a);
 }
 
 static void valid_until_cb(struct uloop_timeout *event)
@@ -1530,7 +1563,7 @@ ssize_t dhcpv6_ia_handle_IAs(uint8_t *buf, size_t buflen, struct interface *ifac
 					 * already knows or doesn't care about the old assignment.
 					 */
 					stop_reconf(c);
-					dhcpv6_free_lease(c);
+					dhcpv6_end_lease(c);
 					goto proceed;
 				}
 				continue;
@@ -1554,7 +1587,7 @@ ssize_t dhcpv6_ia_handle_IAs(uint8_t *buf, size_t buflen, struct interface *ifac
 		}
 
 		if (lease_cfg && a && a->lease_cfg != lease_cfg) {
-			dhcpv6_free_lease(a);
+			dhcpv6_end_lease(a);
 			a = NULL;
 		}
 
@@ -1714,7 +1747,7 @@ proceed:
 				}
 			} else {
 				/* Clean up failed assignment */
-				dhcpv6_free_lease(a);
+				dhcpv6_end_lease(a);
 				a = NULL;
 			}
 
@@ -1754,6 +1787,13 @@ proceed:
 				/* DECLINE only applies to non-temporary addresses */
 				if (!(a->flags & OAF_DHCPV6_NA))
 					break;
+
+				/* Announce it now, the DUID of a dynamic lease is cleared below */
+				if (a->bound && !a->ended) {
+					a->ended = true;
+					dhcpv6_set_notify(a, DHCPV6_NOTIFY_RELEASE);
+					dhcpv6_notify(iface, duid, duid_len, DHCPV6_NOTIFY_RELEASE);
+				}
 
 				a->bound = false;
 

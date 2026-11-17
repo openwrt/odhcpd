@@ -728,6 +728,7 @@ int dhcpv6_ia_setup_interface(struct interface *iface, bool enable);
 void dhcpv6_free_lease(struct dhcpv6_lease *lease);
 void dhcpv6_lease_cfg_changed(struct dhcpv6_lease *lease, bool addr_changed);
 void dhcpv6_check_lease_cfgs(void);
+void dhcpv6_end_lease(struct dhcpv6_lease *lease);
 
 int netlink_add_netevent_handler(struct netevent_handler *hdlr);
 ssize_t netlink_get_interface_addrs(const int ifindex, bool v6,

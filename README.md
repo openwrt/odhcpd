@@ -192,8 +192,8 @@ object:
 | `dhcp.release4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has been released by a client |
 | `dhcp.expire4`| `interface,device,ipv4,mac,hostname,duid,iaid` | A DHCPv4 lease has expired |
 | `dhcp.lease6`	| `interface,device,duid,hostname,ias,updated` | DHCPv6 leases of a client have been assigned or renewed |
-| `dhcp.release6`| `interface,device,duid,hostname,ias,released` | DHCPv6 leases of a client have been released by the client |
-| `dhcp.expire6`| `interface,device,duid,hostname,ias,expired` | DHCPv6 leases of a client have expired |
+| `dhcp.release6`| `interface,device,duid,hostname,ias,released` | DHCPv6 leases of a client have been released or declined by the client |
+| `dhcp.expire6`| `interface,device,duid,hostname,ias,expired` | DHCPv6 leases of a client have expired or have been removed |
 
 `interface` is the logical interface name (e.g. `lan`) and `device` the name of
 the network device (e.g. `br-lan`). `hostname` is only included if known,
@@ -206,7 +206,8 @@ client on that interface (empty if it has none left), `updated`, `released` or
 `expired` the leases the notification is about. Each lease is a table with
 `iaid` and `ipv6-addr` (IA_NA) or `ipv6-prefix` (IA_PD), the list of the
 addresses/prefixes (`address`, and `prefix-length` for prefixes) last sent to
-the client:
+the client. Leases which are removed before they expire (e.g. because a static
+lease has been changed) are announced via `dhcp.expire6` as well.
 
 ```
 { "dhcp.lease6": { "interface": "lan", "device": "br-lan",

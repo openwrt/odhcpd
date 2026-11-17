@@ -750,13 +750,11 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 			*req_leasetime = max_leasetime;
 
 		if (req_msg == DHCPV4_MSG_DISCOVER) {
-			/* Unbound leases aren't in the state files */
-			if (lease->bound)
-				statefiles_dirty(iface);
-
-			lease->bound = false;
 			*reply_incl_fr = req_accept_fr;
-			lease->valid_until = now;
+
+			/* An Offer doesn't change an existing binding */
+			if (!lease->bound)
+				lease->valid_until = now;
 			break;
 		}
 

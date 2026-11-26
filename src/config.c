@@ -34,7 +34,6 @@ struct vlist_tree lease_cfgs = VLIST_TREE_INIT(lease_cfgs, lease_cfg_cmp,
 
 AVL_TREE(interfaces, avl_strcmp, false, NULL);
 struct config config = {
-	.enable_tz = true,
 	.main_dhcpv4 = false,
 	.dhcp_cb = NULL,
 #ifdef WITH_UBUS
@@ -221,7 +220,6 @@ enum {
 	ODHCPD_ATTR_LOGLEVEL,
 	ODHCPD_ATTR_HOSTSDIR,
 	ODHCPD_ATTR_PIODIR,
-	ODHCPD_ATTR_ENABLE_TZ,
 	ODHCPD_ATTR_MAX
 };
 
@@ -232,7 +230,6 @@ static const struct blobmsg_policy odhcpd_attrs[ODHCPD_ATTR_MAX] = {
 	[ODHCPD_ATTR_LOGLEVEL] = { .name = "loglevel", .type = BLOBMSG_TYPE_INT32 },
 	[ODHCPD_ATTR_HOSTSDIR] = { .name = "hostsdir", .type = BLOBMSG_TYPE_STRING },
 	[ODHCPD_ATTR_PIODIR] = { .name = "piodir", .type = BLOBMSG_TYPE_STRING },
-	[ODHCPD_ATTR_ENABLE_TZ] = { .name = "enable_tz", .type = BLOBMSG_TYPE_BOOL },
 };
 
 const struct uci_blob_param_list odhcpd_attr_list = {
@@ -491,9 +488,6 @@ static void set_config(struct uci_section *s)
 			notice("Log level set to %d\n", config.log_level);
 		}
 	}
-
-	if ((c = tb[ODHCPD_ATTR_ENABLE_TZ]))
-		config.enable_tz = blobmsg_get_bool(c);
 
 	if (config.dhcp_statefile) {
 		char *dir = dirname(strdupa(config.dhcp_statefile));
@@ -2389,7 +2383,7 @@ void odhcpd_reload(void)
 	}
 	uci_unload(uci, dhcp);
 
-	/* Forget the old time zone, it may have been removed or disabled */
+	/* Forget the old time zone, it may have been removed */
 	free(sys_conf.posix_tz);
 	sys_conf.posix_tz = NULL;
 	sys_conf.posix_tz_len = 0;
@@ -2398,7 +2392,7 @@ void odhcpd_reload(void)
 	sys_conf.tzdb_tz_len = 0;
 
 	struct uci_package *system = NULL;
-	if (config.enable_tz && !uci_load(uci, uci_system_path, &system)) {
+	if (!uci_load(uci, uci_system_path, &system)) {
 		struct uci_element *e;
 
 		/* 5. System settings (OpenWrt has a single system section) */

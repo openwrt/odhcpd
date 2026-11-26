@@ -68,7 +68,6 @@ and may also receive information from ubus
 | hostsdir	| string|	| DHCPv4/v6 hostfile directory (one file per interface will be created, see also `hostsdir` in sections of type dhcp) |
 | loglevel	|integer| 6	| Syslog level priority (0-7) |
 | piodir	|string |	| Directory to store IPv6 prefix information (to detect stale prefixes, see RFC9096, §3.5) |
-| enable_tz |bool | 1 | Toggle whether RFC4833 timezone information is sent to clients, if set in system  |
 
 
 ### Sections of type dhcp (configure DHCP / DHCPv6 / RA / NDP service)

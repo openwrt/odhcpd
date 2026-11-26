@@ -7,7 +7,6 @@
 #include <net/if.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <ctype.h>
 
 #include <uci.h>
 #include <uci_blob.h>
@@ -508,33 +507,15 @@ static void set_config(struct uci_section *s)
 	statefiles_setup_dirfd(config.ra_piodir, &config.ra_piodir_fd);
 }
 
-static void sanitize_tz_string(const char *src, uint8_t **dst, size_t *dst_len)
+/* Set a time zone string, an empty one as unset */
+static void set_tz_string(const char *src, uint8_t **dst, size_t *dst_len)
 {
-	/* replace any spaces with '_' in tz strings. luci, where these strings
-	are normally set, (had a bug that) replaced underscores for spaces in the
-	names. */
-
-	if (!dst || !dst_len)
-		return;
-
 	free(*dst);
 	*dst = NULL;
 	*dst_len = 0;
 
-	if (!src || !*src)
-		return;
-
-	char *copy = strdup(src);
-	if (!copy)
-		return;
-
-	for (char *p = copy; *p; p++) {
-		if (isspace((unsigned char)*p))
-			*p = '_';
-	}
-
-	*dst = (uint8_t *)copy;
-	*dst_len = strlen(copy);
+	if (*src && (*dst = (uint8_t *)strdup(src)))
+		*dst_len = strlen(src);
 }
 
 static void set_timezone_info_from_uci(struct uci_section *s)
@@ -546,10 +527,10 @@ static void set_timezone_info_from_uci(struct uci_section *s)
 	blobmsg_parse(system_attrs, SYSTEM_ATTR_MAX, tb, blob_data(b.head), blob_len(b.head));
 
 	if ((c = tb[SYSTEM_ATTR_TIMEZONE]))
-		sanitize_tz_string(blobmsg_get_string(c), &sys_conf.posix_tz, &sys_conf.posix_tz_len);
+		set_tz_string(blobmsg_get_string(c), &sys_conf.posix_tz, &sys_conf.posix_tz_len);
 
 	if ((c = tb[SYSTEM_ATTR_ZONENAME]))
-		sanitize_tz_string(blobmsg_get_string(c), &sys_conf.tzdb_tz, &sys_conf.tzdb_tz_len);
+		set_tz_string(blobmsg_get_string(c), &sys_conf.tzdb_tz, &sys_conf.tzdb_tz_len);
 }
 
 static uint32_t parse_leasetime(struct blob_attr *c) {

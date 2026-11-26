@@ -427,6 +427,8 @@ static int parse_ra_flags(uint8_t *flags, struct blob_attr *attr)
 	return 0;
 }
 
+static int uci_log_level = LOG_WARNING;
+
 static void set_global_config(struct uci_section *s)
 {
 	struct blob_attr *tb[GLOBAL_ATTR_MAX], *c;
@@ -478,15 +480,35 @@ static void set_config(struct uci_section *s)
 		config.dhcp_cb = strdup(blobmsg_get_string(c));
 	}
 
-	if ((c = tb[ODHCPD_ATTR_LOGLEVEL])) {
-		int log_level = (blobmsg_get_u32(c) & LOG_PRIMASK);
+	if ((c = tb[ODHCPD_ATTR_LOGLEVEL]))
+		uci_log_level = blobmsg_get_u32(c) & LOG_PRIMASK;
+}
 
-		if (config.log_level != log_level && !config.log_level_cmdline) {
-			config.log_level = log_level;
-			if (config.log_syslog)
-				setlogmask(LOG_UPTO(config.log_level));
-			notice("Log level set to %d\n", config.log_level);
-		}
+/* Reset the global options to their defaults before loading the config */
+static void reset_config(void)
+{
+	config.default_duid_len = 0;
+	config.main_dhcpv4 = false;
+	uci_log_level = LOG_WARNING;
+
+	free(config.dhcp_statefile);
+	config.dhcp_statefile = NULL;
+	free(config.dhcp_hostsdir);
+	config.dhcp_hostsdir = NULL;
+	free(config.ra_piodir);
+	config.ra_piodir = NULL;
+	free(config.dhcp_cb);
+	config.dhcp_cb = NULL;
+}
+
+/* Apply the global options once all odhcpd sections are read */
+static void apply_config(void)
+{
+	if (config.log_level != uci_log_level && !config.log_level_cmdline) {
+		config.log_level = uci_log_level;
+		if (config.log_syslog)
+			setlogmask(LOG_UPTO(config.log_level));
+		notice("Log level set to %d\n", config.log_level);
 	}
 
 	if (config.dhcp_statefile) {
@@ -2334,6 +2356,8 @@ void odhcpd_reload(void)
 	avl_for_each_element(&interfaces, i, avl)
 		clean_interface(i);
 
+	reset_config();
+
 	struct uci_package *network = NULL;
 	if (!uci_load(uci, uci_network_path, &network)) {
 		struct uci_element *e;
@@ -2357,6 +2381,7 @@ void odhcpd_reload(void)
 			if (!strcmp(s->type, "odhcpd"))
 				set_config(s);
 		}
+		apply_config();
 
 		/* 2. DHCP pools */
 		uci_foreach_element(&dhcp->sections, e) {
@@ -2380,6 +2405,8 @@ void odhcpd_reload(void)
 				ipv6_pxe_from_uci(s);
 		}
 		ipv6_pxe_dump();
+	} else {
+		apply_config();
 	}
 	uci_unload(uci, dhcp);
 

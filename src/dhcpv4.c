@@ -876,6 +876,10 @@ enum {
 	IOV_BROADCAST,
 	IOV_NTP,
 	IOV_NTP_ADDR,
+	IOV_POSIX_TZ,
+	IOV_POSIX_TZ_STR,
+	IOV_TZDB_TZ,
+	IOV_TZDB_TZ_STR,
 	IOV_LEASETIME,
 	IOV_RENEW,
 	IOV_REBIND,
@@ -969,6 +973,12 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 		.code = DHCPV4_OPT_NTPSERVER,
 		.len = iface->dhcpv4_ntp_cnt * sizeof(*iface->dhcpv4_ntp),
 	};
+	struct dhcpv4_option reply_posix_tz = {
+		.code = DHCPV4_OPT_POSIX_TIMEZONE,
+	};
+	struct dhcpv4_option reply_tzdb_tz = {
+		.code = DHCPV4_OPT_TZDB_TIMEZONE,
+	};
 	struct dhcpv4_option_u32 reply_leasetime = {
 		.code = DHCPV4_OPT_LEASETIME,
 		.len = sizeof(uint32_t),
@@ -1027,6 +1037,10 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 		[IOV_BROADCAST]		= { &reply_broadcast, 0 },
 		[IOV_NTP]		= { &reply_ntp, 0 },
 		[IOV_NTP_ADDR]		= { iface->dhcpv4_ntp, 0 },
+		[IOV_POSIX_TZ]		= { &reply_posix_tz, 0 },
+		[IOV_POSIX_TZ_STR]	= { sys_conf.posix_tz, 0 },
+		[IOV_TZDB_TZ]		= { &reply_tzdb_tz, 0 },
+		[IOV_TZDB_TZ_STR]	= { sys_conf.tzdb_tz, 0 },
 		[IOV_LEASETIME]		= { &reply_leasetime, 0 },
 		[IOV_RENEW]		= { &reply_renew, 0 },
 		[IOV_REBIND]		= { &reply_rebind, 0 },
@@ -1272,6 +1286,22 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 				break;
 			iov[IOV_NTP].iov_len = sizeof(reply_ntp);
 			iov[IOV_NTP_ADDR].iov_len = iface->dhcpv4_ntp_cnt * sizeof(*iface->dhcpv4_ntp);
+			break;
+
+		case DHCPV4_OPT_POSIX_TIMEZONE:
+			if (!sys_conf.posix_tz_len || sys_conf.posix_tz_len > UINT8_MAX)
+				break;
+			reply_posix_tz.len = sys_conf.posix_tz_len;
+			iov[IOV_POSIX_TZ].iov_len = sizeof(reply_posix_tz);
+			iov[IOV_POSIX_TZ_STR].iov_len = sys_conf.posix_tz_len;
+			break;
+
+		case DHCPV4_OPT_TZDB_TIMEZONE:
+			if (!sys_conf.tzdb_tz_len || sys_conf.tzdb_tz_len > UINT8_MAX)
+				break;
+			reply_tzdb_tz.len = sys_conf.tzdb_tz_len;
+			iov[IOV_TZDB_TZ].iov_len = sizeof(reply_tzdb_tz);
+			iov[IOV_TZDB_TZ_STR].iov_len = sys_conf.tzdb_tz_len;
 			break;
 
 		case DHCPV4_OPT_LEASETIME:

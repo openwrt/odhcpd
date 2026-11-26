@@ -2408,15 +2408,25 @@ void odhcpd_reload(void)
 	}
 	uci_unload(uci, dhcp);
 
+	/* Forget the old time zone, it may have been removed or disabled */
+	free(sys_conf.posix_tz);
+	sys_conf.posix_tz = NULL;
+	sys_conf.posix_tz_len = 0;
+	free(sys_conf.tzdb_tz);
+	sys_conf.tzdb_tz = NULL;
+	sys_conf.tzdb_tz_len = 0;
+
 	struct uci_package *system = NULL;
 	if (config.enable_tz && !uci_load(uci, uci_system_path, &system)) {
 		struct uci_element *e;
 
-		/* 5. System settings */
+		/* 5. System settings (OpenWrt has a single system section) */
 		uci_foreach_element(&system->sections, e) {
 			struct uci_section *s = uci_to_section(e);
-			if (!strcmp(s->type, "system"))
+			if (!strcmp(s->type, "system")) {
 				set_timezone_info_from_uci(s);
+				break;
+			}
 		}
 	}
 	uci_unload(uci, system);

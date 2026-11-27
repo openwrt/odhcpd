@@ -66,7 +66,7 @@ and may also receive information from ubus
 | leasefile	| string|	| DHCPv4/6 lease file |
 | leasetrigger	| string|	| Lease trigger script |
 | hostsdir	| string|	| DHCPv4/v6 hostfile directory (one file per interface will be created, see also `hostsdir` in sections of type dhcp) |
-| loglevel	|integer| 6	| Syslog level priority (0-7) |
+| loglevel	|integer| 4	| Syslog level priority (0-7) |
 | piodir	|string |	| Directory to store IPv6 prefix information (to detect stale prefixes, see RFC9096, §3.5) |
 
 

@@ -505,10 +505,15 @@ static void reset_config(void)
 static void apply_config(void)
 {
 	if (config.log_level != uci_log_level && !config.log_level_cmdline) {
+		/* Announce the change even if the new level hides notices */
+		config.log_level = max(uci_log_level, LOG_NOTICE);
+		if (config.log_syslog)
+			setlogmask(LOG_UPTO(config.log_level));
+		notice("Log level set to %d", uci_log_level);
+
 		config.log_level = uci_log_level;
 		if (config.log_syslog)
 			setlogmask(LOG_UPTO(config.log_level));
-		notice("Log level set to %d\n", config.log_level);
 	}
 
 	if (config.dhcp_statefile) {

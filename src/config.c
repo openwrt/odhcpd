@@ -580,7 +580,7 @@ static bool parse_duid(struct duid *duid, struct blob_attr *c)
 		size_t iaid_str_len = strlen(++iaid_str);
 		char *end;
 
-		/* IAID = uint32, RFC8415, §21.4, §21.5, §21.21 */
+		/* IAID = uint32, RFC9915, §21.4, §21.5, §21.21 */
 		if (iaid_str_len < 1 || iaid_str_len > 2 * sizeof(uint32_t)) {
 			error("Invalid IAID length '%s'", iaid_str);
 			return false;

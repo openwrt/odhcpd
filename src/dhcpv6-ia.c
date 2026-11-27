@@ -1317,7 +1317,7 @@ static bool dhcpv6_ia_na_iaid_dup(const uint8_t *start, const uint8_t *end)
 }
 
 /*
- * Get the link-layer address from a DUID, if possible (note that RFC8415 §11
+ * Get the link-layer address from a DUID, if possible (note that RFC9915 §11
  * says DUIDs SHOULD NOT be interpreted).
  */
 bool dhcpv6_duid_to_mac(const uint8_t *duid, size_t len, uint8_t mac[6])
@@ -1440,7 +1440,7 @@ ssize_t dhcpv6_ia_handle_IAs(uint8_t *buf, size_t buflen, struct interface *ifac
 		if (!is_pd && !is_na)
 			continue;
 
-		/* RFC8415 §21.4 / §21.21: an IA_NA/IA_PD option carries at
+		/* RFC9915 §21.4 / §21.21: an IA_NA/IA_PD option carries at
 		 * least 12 bytes of fixed payload (iaid + t1 + t2) before any
 		 * sub-options. Without this guard, a crafted option with
 		 * olen < 12 lets us read ia->iaid/t1/t2 out of bounds (the

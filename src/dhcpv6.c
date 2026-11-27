@@ -243,7 +243,7 @@ static void handle_nested_message(uint8_t *data, size_t len, unsigned depth,
 		return;
 	}
 
-	/* Each nested Relay-Forward is one relay hop; RFC8415 bounds a relay
+	/* Each nested Relay-Forward is one relay hop; RFC9915 bounds a relay
 	 * chain via HOP_COUNT_LIMIT (defined in §7.6, enforced in §19.1.2),
 	 * so refuse to recurse deeper and avoid stack exhaustion on crafted
 	 * relay loops. */
@@ -569,7 +569,7 @@ static void handle_client_request(void *addr, void *data, size_t len,
 
 	/* FIXME: this should be merged with the second loop further down */
 	dhcpv6_for_each_option(opts, opts_end, otype, olen, odata) {
-		/* Requested options, array of uint16_t, RFC 8415 §21.7 */
+		/* Requested options, array of uint16_t, RFC 9915 §21.7 */
 		if (otype == DHCPV6_OPT_ORO) {
 			reqopts_cnt = olen / sizeof(uint16_t);
 			reqopts = odata;

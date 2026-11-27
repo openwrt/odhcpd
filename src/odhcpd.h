@@ -198,7 +198,7 @@ enum odhcpd_assignment_flags {
 
 #define DHCPV6_OPT_HDR_SIZE 4
 
-/* 2-byte type + 128-byte DUID, RFC8415, §11.1 */
+/* 2-byte type + 128-byte DUID, RFC9915, §11.1 */
 #define DUID_MAX_LEN 130
 /* In theory, 2 (type only), or 7 (DUID-EN + 1-byte data), but be reasonable */
 #define DUID_MIN_LEN 10
@@ -298,7 +298,7 @@ struct dhcpv6_lease {
 	time_t valid_until;
 	time_t preferred_until;
 
-	// ForceRenew Nonce - RFC8415 §20.4, §21.11
+	// ForceRenew Nonce - RFC9915 §20.4, §21.11
 	struct uloop_timeout fr_timer;
 	bool accept_fr_nonce;
 	int fr_cnt;

@@ -265,7 +265,7 @@ void dhcpv6_reg_handle_inform(struct interface *iface, struct sockaddr_in6 *src,
 		return;
 	}
 
-	/* RFC8415 §21.6: discard addresses with preferred > valid lifetime */
+	/* RFC9915 §21.6: discard addresses with preferred > valid lifetime */
 	if (preferred_lt > valid_lt) {
 		debug("Ignoring ADDR-REG-INFORM for %s with invalid lifetimes on %s",
 		      addr6buf, iface->name);

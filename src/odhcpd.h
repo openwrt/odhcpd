@@ -215,9 +215,8 @@ struct config {
 	bool main_dhcpv4;
 	bool use_ubus;
 
-	char *dhcp_statefile;
-	int dhcp_statedir_fd;
 	char *dhcp_hostsdir;
+	char *dhcp_leasedir;
 
 	char *ra_piodir;
 	int ra_piodir_fd;
@@ -428,6 +427,10 @@ struct interface {
 	// Hosts file runtime data
 	char *hosts_dir;			// Directory holding this interface's hosts file, if any
 	int hosts_dirfd;			// Directory fd for hosts_dir, -1 if it couldn't be opened
+
+	// Lease file runtime data
+	char *lease_dir;			// Directory holding this interface's lease file, if any
+	int lease_dirfd;			// Directory fd for lease_dir, -1 if it couldn't be opened
 
 	/* NOTE: everything from this point is zeroed on odhcpd_reload() */
 

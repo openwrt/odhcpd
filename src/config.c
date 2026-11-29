@@ -3,7 +3,6 @@
 #include <signal.h>
 #include <arpa/inet.h>
 #include <unistd.h>
-#include <libgen.h>
 #include <net/if.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -40,9 +39,8 @@ struct config config = {
 #else
 	.use_ubus = false,
 #endif /* WITH_UBUS */
-	.dhcp_statefile = NULL,
-	.dhcp_statedir_fd = -1,
 	.dhcp_hostsdir = NULL,
+	.dhcp_leasedir = NULL,
 	.ra_piodir = NULL,
 	.ra_piodir_fd = -1,
 	.uci_cfgdir = NULL,
@@ -214,18 +212,18 @@ const struct uci_blob_param_list lease_cfg_attr_list = {
 
 enum {
 	ODHCPD_ATTR_MAINDHCP,
-	ODHCPD_ATTR_LEASEFILE,
 	ODHCPD_ATTR_LOGLEVEL,
 	ODHCPD_ATTR_HOSTSDIR,
+	ODHCPD_ATTR_LEASEDIR,
 	ODHCPD_ATTR_PIODIR,
 	ODHCPD_ATTR_MAX
 };
 
 static const struct blobmsg_policy odhcpd_attrs[ODHCPD_ATTR_MAX] = {
 	[ODHCPD_ATTR_MAINDHCP] = { .name = "maindhcp", .type = BLOBMSG_TYPE_BOOL },
-	[ODHCPD_ATTR_LEASEFILE] = { .name = "leasefile", .type = BLOBMSG_TYPE_STRING },
 	[ODHCPD_ATTR_LOGLEVEL] = { .name = "loglevel", .type = BLOBMSG_TYPE_INT32 },
 	[ODHCPD_ATTR_HOSTSDIR] = { .name = "hostsdir", .type = BLOBMSG_TYPE_STRING },
+	[ODHCPD_ATTR_LEASEDIR] = { .name = "leasedir", .type = BLOBMSG_TYPE_STRING },
 	[ODHCPD_ATTR_PIODIR] = { .name = "piodir", .type = BLOBMSG_TYPE_STRING },
 };
 
@@ -457,14 +455,14 @@ static void set_config(struct uci_section *s)
 	if ((c = tb[ODHCPD_ATTR_MAINDHCP]))
 		config.main_dhcpv4 = blobmsg_get_bool(c);
 
-	if ((c = tb[ODHCPD_ATTR_LEASEFILE])) {
-		free(config.dhcp_statefile);
-		config.dhcp_statefile = strdup(blobmsg_get_string(c));
-	}
-
 	if ((c = tb[ODHCPD_ATTR_HOSTSDIR])) {
 		free(config.dhcp_hostsdir);
 		config.dhcp_hostsdir = strdup(blobmsg_get_string(c));
+	}
+
+	if ((c = tb[ODHCPD_ATTR_LEASEDIR])) {
+		free(config.dhcp_leasedir);
+		config.dhcp_leasedir = strdup(blobmsg_get_string(c));
 	}
 
 	if ((c = tb[ODHCPD_ATTR_PIODIR])) {
@@ -483,10 +481,10 @@ static void reset_config(void)
 	config.main_dhcpv4 = false;
 	uci_log_level = LOG_WARNING;
 
-	free(config.dhcp_statefile);
-	config.dhcp_statefile = NULL;
 	free(config.dhcp_hostsdir);
 	config.dhcp_hostsdir = NULL;
+	free(config.dhcp_leasedir);
+	config.dhcp_leasedir = NULL;
 	free(config.ra_piodir);
 	config.ra_piodir = NULL;
 }
@@ -506,15 +504,6 @@ static void apply_config(void)
 			setlogmask(LOG_UPTO(config.log_level));
 	}
 
-	if (config.dhcp_statefile) {
-		char *dir = dirname(strdupa(config.dhcp_statefile));
-		char *file = basename(config.dhcp_statefile);
-
-		memmove(config.dhcp_statefile, file, strlen(file) + 1);
-		statefiles_setup_dirfd(dir, &config.dhcp_statedir_fd);
-	} else {
-		statefiles_setup_dirfd(NULL, &config.dhcp_statedir_fd);
-	}
 	statefiles_setup_dirfd(config.ra_piodir, &config.ra_piodir_fd);
 }
 
@@ -1169,6 +1158,7 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 		iface->ndp_ping_fd = -1;
 		iface->dhcpv4_event.uloop.fd = -1;
 		iface->hosts_dirfd = -1;
+		iface->lease_dirfd = -1;
 		INIT_LIST_HEAD(&iface->ia_assignments);
 		db_init_iface(iface);
 		avl_init(&iface->dhcpv4_leases, avl_ipv4_cmp, false, iface);

@@ -63,8 +63,8 @@ and may also receive information from ubus
 | Option	| Type	|Default| Description |
 | :------------ | :---- | :----	| :---------- |
 | maindhcp	| bool	| 0	| Use odhcpd as the main DHCPv4 service |
-| leasefile	| string|	| DHCPv4/6 lease file |
 | hostsdir	| string|	| DHCPv4/v6 hostfile directory (one file per interface will be created, see also `hostsdir` in sections of type dhcp) |
+| leasedir	| string|	| Directory for the DHCPv4/v6 lease files (one file per interface; their contents are internal to odhcpd and may change) |
 | loglevel	|integer| 4	| Syslog level priority (0-7) |
 | piodir	|string |	| Directory to store IPv6 prefix information (to detect stale prefixes, see RFC9096, §3.5) |
 

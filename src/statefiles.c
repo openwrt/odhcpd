@@ -493,52 +493,88 @@ static const char *statefiles_hosts_dir(struct interface *iface)
 	return iface->hostsdir ? iface->hostsdir : config.dhcp_hostsdir;
 }
 
-static void statefiles_remove_hosts(struct interface *iface)
+/* Remove an interface's file <prefix>.<interface> from *dir; return true if there was one */
+static bool statefiles_remove_file(struct interface *iface, const char *prefix, char **dir,
+				   int *dirfd)
 {
 	char *filename;
 
-	if (!iface->hosts_dir)
-		return;
+	if (!*dir)
+		return false;
 
-	if (iface->hosts_dirfd >= 0) {
-		filename = alloca(strlen(ODHCPD_HOSTS_FILE_PREFIX) + strlen(".") + strlen(iface->name) + 1);
-		sprintf(filename, "%s.%s", ODHCPD_HOSTS_FILE_PREFIX, iface->name);
+	if (*dirfd >= 0) {
+		filename = alloca(strlen(prefix) + strlen(".") + strlen(iface->name) + 1);
+		sprintf(filename, "%s.%s", prefix, iface->name);
 
-		if (unlinkat(iface->hosts_dirfd, filename, 0) < 0 && errno != ENOENT)
-			error("Failed to remove %s/%s: %m", iface->hosts_dir, filename);
+		if (unlinkat(*dirfd, filename, 0) < 0 && errno != ENOENT)
+			error("Failed to remove %s/%s: %m", *dir, filename);
 
-		close(iface->hosts_dirfd);
-		iface->hosts_dirfd = -1;
+		close(*dirfd);
+		*dirfd = -1;
 	}
 
-	free(iface->hosts_dir);
-	iface->hosts_dir = NULL;
-	hosts_changed = true;
+	free(*dir);
+	*dir = NULL;
+	return true;
+}
+
+/*
+ * Move an interface's file <prefix>.<interface> from *cur to @dir; with retry, reopen a
+ * failed directory. Return true if the file was moved or removed.
+ */
+static bool statefiles_place_file(struct interface *iface, const char *prefix, const char *dir,
+				  char **cur, int *dirfd, bool retry)
+{
+	if (dir && *cur && !strcmp(dir, *cur) && (*dirfd >= 0 || !retry))
+		return false;
+
+	if (!dir && !*cur)
+		return false;
+
+	statefiles_remove_file(iface, prefix, cur, dirfd);
+
+	if (!dir)
+		return true;
+
+	*cur = strdup(dir);
+	if (*cur)
+		statefiles_setup_dirfd(dir, dirfd);
+
+	return true;
+}
+
+static void statefiles_remove_hosts(struct interface *iface)
+{
+	if (statefiles_remove_file(iface, ODHCPD_HOSTS_FILE_PREFIX, &iface->hosts_dir,
+				   &iface->hosts_dirfd))
+		hosts_changed = true;
 }
 
 /* Move the hosts file to the directory it belongs in; with retry, reopen a failed directory */
 static void statefiles_place_hosts(struct interface *iface, bool retry)
 {
-	const char *dir = statefiles_hosts_dir(iface);
+	if (statefiles_place_file(iface, ODHCPD_HOSTS_FILE_PREFIX, statefiles_hosts_dir(iface),
+				  &iface->hosts_dir, &iface->hosts_dirfd, retry))
+		hosts_changed = true;
+}
 
-	if (dir && iface->hosts_dir && !strcmp(dir, iface->hosts_dir) &&
-	    (iface->hosts_dirfd >= 0 || !retry))
-		return;
+/* The directory an interface's lease file belongs in, NULL if it shouldn't have one */
+static const char *statefiles_lease_dir(struct interface *iface)
+{
+	if (iface->ignore)
+		return NULL;
 
-	if (!dir && !iface->hosts_dir)
-		return;
+	if (iface->dhcpv4 != MODE_SERVER && iface->dhcpv6 != MODE_SERVER)
+		return NULL;
 
-	statefiles_remove_hosts(iface);
+	return config.dhcp_leasedir;
+}
 
-	if (!dir)
-		return;
-
-	iface->hosts_dir = strdup(dir);
-	if (!iface->hosts_dir)
-		return;
-
-	statefiles_setup_dirfd(dir, &iface->hosts_dirfd);
-	hosts_changed = true;
+/* Move the lease file to the directory it belongs in; return true if it was moved */
+static bool statefiles_place_leases(struct interface *iface, bool retry)
+{
+	return statefiles_place_file(iface, ODHCPD_LEASE_FILE_PREFIX, statefiles_lease_dir(iface),
+				     &iface->lease_dir, &iface->lease_dirfd, retry);
 }
 
 static void statefiles_write_hosts(time_t now)
@@ -717,12 +753,14 @@ static bool statefiles_write_state(time_t now)
 	};
 	uint8_t newmd5[16];
 
-	/* Return value unchecked, continue in order to get the md5 */
-	ctxt.fp = statefiles_open_tmp_file(config.dhcp_statedir_fd);
-
 	md5_begin(&ctxt.md5);
 
 	avl_for_each_element(&interfaces, ctxt.iface, avl) {
+		statefiles_place_leases(ctxt.iface, false);
+
+		/* Return value unchecked, continue in order to get the md5 */
+		ctxt.fp = statefiles_open_tmp_file(ctxt.iface->lease_dirfd);
+
 		if (ctxt.iface->dhcpv6 == MODE_SERVER) {
 			struct dhcpv6_lease *lease;
 
@@ -752,9 +790,10 @@ static bool statefiles_write_state(time_t now)
 				statefiles_write_state4(&ctxt, lease);
 			}
 		}
-	}
 
-	statefiles_finish_tmp_file(config.dhcp_statedir_fd, &ctxt.fp, config.dhcp_statefile, NULL);
+		statefiles_finish_tmp_file(ctxt.iface->lease_dirfd, &ctxt.fp,
+					   ODHCPD_LEASE_FILE_PREFIX, ctxt.iface->name);
+	}
 
 	md5_end(newmd5, &ctxt.md5);
 	if (!memcmp(newmd5, statemd5, sizeof(newmd5)))
@@ -778,22 +817,27 @@ bool statefiles_write()
 	return true;
 }
 
-/* After a configuration reload: move hosts files whose directory changed, remove stale ones */
+/* After a configuration reload: move files whose directory changed, remove stale ones */
 void statefiles_reload(void)
 {
 	struct interface *iface;
+	bool moved = false;
 
-	avl_for_each_element(&interfaces, iface, avl)
+	avl_for_each_element(&interfaces, iface, avl) {
 		statefiles_place_hosts(iface, true);
+		moved |= statefiles_place_leases(iface, true);
+	}
 
-	if (hosts_changed)
+	if (hosts_changed || moved)
 		statefiles_write();
 }
 
-/* The interface goes away: so does its hosts file */
+/* The interface goes away: so do its hosts and lease files */
 void statefiles_close_interface(struct interface *iface)
 {
 	statefiles_remove_hosts(iface);
+	statefiles_remove_file(iface, ODHCPD_LEASE_FILE_PREFIX, &iface->lease_dir,
+			       &iface->lease_dirfd);
 }
 
 void statefiles_setup_dirfd(const char *path, int *dirfd)

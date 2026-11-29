@@ -24,7 +24,6 @@
 #include <arpa/nameser.h>
 #include <arpa/inet.h>
 #include <resolv.h>
-#include <spawn.h>
 
 #include <libubox/md5.h>
 #include <json-c/json.h>
@@ -775,13 +774,6 @@ bool statefiles_write()
 	statefiles_write_hosts(now);
 	ubus_bcast_hosts_update();
 	hosts_changed = false;
-
-	if (config.dhcp_cb) {
-		char *argv[2] = { config.dhcp_cb, NULL };
-		pid_t pid;
-
-		posix_spawn(&pid, argv[0], NULL, NULL, argv, environ);
-	}
 
 	return true;
 }

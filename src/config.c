@@ -35,7 +35,6 @@ struct vlist_tree lease_cfgs = VLIST_TREE_INIT(lease_cfgs, lease_cfg_cmp,
 AVL_TREE(interfaces, avl_strcmp, false, NULL);
 struct config config = {
 	.main_dhcpv4 = false,
-	.dhcp_cb = NULL,
 #ifdef WITH_UBUS
 	.use_ubus = true,
 #else
@@ -216,7 +215,6 @@ const struct uci_blob_param_list lease_cfg_attr_list = {
 enum {
 	ODHCPD_ATTR_MAINDHCP,
 	ODHCPD_ATTR_LEASEFILE,
-	ODHCPD_ATTR_LEASETRIGGER,
 	ODHCPD_ATTR_LOGLEVEL,
 	ODHCPD_ATTR_HOSTSDIR,
 	ODHCPD_ATTR_PIODIR,
@@ -226,7 +224,6 @@ enum {
 static const struct blobmsg_policy odhcpd_attrs[ODHCPD_ATTR_MAX] = {
 	[ODHCPD_ATTR_MAINDHCP] = { .name = "maindhcp", .type = BLOBMSG_TYPE_BOOL },
 	[ODHCPD_ATTR_LEASEFILE] = { .name = "leasefile", .type = BLOBMSG_TYPE_STRING },
-	[ODHCPD_ATTR_LEASETRIGGER] = { .name = "leasetrigger", .type = BLOBMSG_TYPE_STRING },
 	[ODHCPD_ATTR_LOGLEVEL] = { .name = "loglevel", .type = BLOBMSG_TYPE_INT32 },
 	[ODHCPD_ATTR_HOSTSDIR] = { .name = "hostsdir", .type = BLOBMSG_TYPE_STRING },
 	[ODHCPD_ATTR_PIODIR] = { .name = "piodir", .type = BLOBMSG_TYPE_STRING },
@@ -475,11 +472,6 @@ static void set_config(struct uci_section *s)
 		config.ra_piodir = strdup(blobmsg_get_string(c));
 	}
 
-	if ((c = tb[ODHCPD_ATTR_LEASETRIGGER])) {
-		free(config.dhcp_cb);
-		config.dhcp_cb = strdup(blobmsg_get_string(c));
-	}
-
 	if ((c = tb[ODHCPD_ATTR_LOGLEVEL]))
 		uci_log_level = blobmsg_get_u32(c) & LOG_PRIMASK;
 }
@@ -497,8 +489,6 @@ static void reset_config(void)
 	config.dhcp_hostsdir = NULL;
 	free(config.ra_piodir);
 	config.ra_piodir = NULL;
-	free(config.dhcp_cb);
-	config.dhcp_cb = NULL;
 }
 
 /* Apply the global options once all odhcpd sections are read */

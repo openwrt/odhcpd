@@ -213,7 +213,6 @@ enum duid_type {
 
 struct config {
 	bool main_dhcpv4;
-	char *dhcp_cb;
 	bool use_ubus;
 
 	char *dhcp_statefile;

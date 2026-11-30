@@ -195,7 +195,8 @@ entry with `ipv6-addr`) or `pd` (with `ipv6-prefix`), both with the entry's
 If the client supports it, it is first asked to renew (FORCERENEW or
 Reconfigure) and the lease is removed when it does, or when it doesn't answer;
 with `reconf` set to false, the lease is removed at once. The reply says which
-happened (`reconfiguring`).
+happened (`reconfiguring`). Until the lease is removed, it has the
+`removing` flag.
 
 odhcpd sends the following notifications to the subscribers of the `dhcp`
 object:

@@ -77,6 +77,12 @@ static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_
 
 			if (!c->hostname_valid)
 				blobmsg_add_string(&b, NULL, "broken-hostname");
+
+			if (c->fr_timer.cb)
+				blobmsg_add_string(&b, NULL, "reconfiguring");
+
+			if (c->removing)
+				blobmsg_add_string(&b, NULL, "removing");
 			blobmsg_close_array(&b, m);
 
 			if (c->lease_cfg && c->lease_cfg->uci_section)
@@ -236,6 +242,12 @@ static int handle_dhcpv6_leases(_o_unused struct ubus_context *ctx, _o_unused st
 
 			if (a->lease_cfg)
 				blobmsg_add_string(&b, NULL, "static");
+
+			if (a->fr_timer.cb)
+				blobmsg_add_string(&b, NULL, "reconfiguring");
+
+			if (a->removing)
+				blobmsg_add_string(&b, NULL, "removing");
 			blobmsg_close_array(&b, m);
 
 			if (a->lease_cfg && a->lease_cfg->uci_section)

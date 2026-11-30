@@ -198,10 +198,9 @@ enum odhcpd_assignment_flags {
 
 #define DHCPV6_OPT_HDR_SIZE 4
 
-/* 2-byte type + 128-byte DUID, RFC9915, §11.1 */
+/* 2-byte type + 1 to 128 bytes, RFC9915, §11.1 */
 #define DUID_MAX_LEN 130
-/* In theory, 2 (type only), or 7 (DUID-EN + 1-byte data), but be reasonable */
-#define DUID_MIN_LEN 10
+#define DUID_MIN_LEN 3
 #define DUID_HEXSTRLEN (DUID_MAX_LEN * 2 + 1)
 
 enum duid_type {

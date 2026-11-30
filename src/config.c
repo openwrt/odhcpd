@@ -597,7 +597,7 @@ static bool parse_duid(struct duid *duid, struct blob_attr *c)
 		duid_str_len -= (iaid_str_len + 1);
 	}
 
-	if (duid_str_len < 2 || duid_str_len > DUID_MAX_LEN * 2 || duid_str_len % 2) {
+	if (duid_str_len < DUID_MIN_LEN * 2 || duid_str_len > DUID_MAX_LEN * 2 || duid_str_len % 2) {
 		error("Invalid DUID length '%.*s'", (int)duid_str_len, duid_str);
 		return false;
 	}

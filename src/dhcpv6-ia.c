@@ -691,6 +691,18 @@ static void finish_removal(struct dhcpv6_lease *a)
 	dhcpv6_end_lease(a);
 }
 
+/* Remove the lease once its client renews (the Renew gets NoBinding) or the Reconfigures end */
+static void start_removal(struct dhcpv6_lease *a)
+{
+	a->removing = true;
+
+	/* A Reconfigure may already be on its way (prefix change) */
+	if (!a->fr_timer.cb) {
+		a->fr_cnt = 0;
+		start_reconf(a);
+	}
+}
+
 /*
  * The static lease config of an active lease has changed or has been deleted.
  * If the lease's address/prefix is affected, the lease is removed: if the
@@ -721,13 +733,45 @@ void dhcpv6_lease_cfg_changed(struct dhcpv6_lease *a, bool addr_changed)
 		return;
 	}
 
-	a->removing = true;
+	start_removal(a);
+}
 
-	/* A Reconfigure may already be on its way (prefix change) */
-	if (!a->fr_timer.cb) {
-		a->fr_cnt = 0;
-		start_reconf(a);
+/*
+ * Remove the active lease of an IA (type: OAF_DHCPV6_NA or OAF_DHCPV6_PD); with reconf, ask
+ * the client to renew first if it supports that.
+ */
+bool dhcpv6_remove_active_lease(struct interface *iface, const uint8_t *duid, size_t duid_len,
+				uint32_t iaid, unsigned int type, bool reconf, bool *reconfiguring)
+{
+	struct dhcpv6_lease *a, *n, *border;
+	time_t now = odhcpd_time();
+	bool found = false;
+
+	*reconfiguring = false;
+
+	if (iface->dhcpv6 != MODE_SERVER || list_empty(&iface->ia_assignments))
+		return false;
+
+	border = list_last_entry(&iface->ia_assignments, struct dhcpv6_lease, head);
+
+	list_for_each_entry_safe(a, n, &iface->ia_assignments, head) {
+		/* Only the leases that ipv6leases lists, not e.g. released ones */
+		if (a == border || (!INFINITE_VALID(a->valid_until) && a->valid_until < now) ||
+		    !(a->flags & type) || ntohl(a->iaid) != iaid ||
+		    a->duid_len != duid_len || memcmp(a->duid, duid, duid_len))
+			continue;
+
+		found = true;
+
+		if (reconf && a->bound && a->accept_fr_nonce) {
+			start_removal(a);
+			*reconfiguring = true;
+		} else {
+			finish_removal(a);
+		}
 	}
+
+	return found;
 }
 
 /* Finish the removal of an IA's leases, their client is back */

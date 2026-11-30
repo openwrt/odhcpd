@@ -729,6 +729,8 @@ void dhcpv6_free_lease(struct dhcpv6_lease *lease);
 void dhcpv6_lease_cfg_changed(struct dhcpv6_lease *lease, bool addr_changed);
 void dhcpv6_check_lease_cfgs(void);
 void dhcpv6_end_lease(struct dhcpv6_lease *lease);
+bool dhcpv6_remove_active_lease(struct interface *iface, const uint8_t *duid, size_t duid_len,
+				uint32_t iaid, unsigned int type, bool reconf, bool *reconfiguring);
 void dhcpv6_announce_lease(struct dhcpv6_lease *lease);
 
 int netlink_add_netevent_handler(struct netevent_handler *hdlr);

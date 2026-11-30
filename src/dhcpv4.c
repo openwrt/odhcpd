@@ -651,7 +651,7 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 	time_t now = odhcpd_time();
 
 	// RFC4361, §6.1, §6.3 - MUST use clid if provided, MAY use chaddr
-	if (clid && clid_len > (1 + sizeof(iaid) + DUID_MIN_LEN) &&
+	if (clid && clid_len >= (1 + sizeof(iaid) + DUID_MIN_LEN) &&
 	    clid[0] == DHCPV4_CLIENTID_TYPE_DUID_IAID &&
 	    clid_len <= (1 + sizeof(iaid) + DUID_MAX_LEN)) {
 		memcpy(&iaid, &clid[1], sizeof(uint32_t));

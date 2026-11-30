@@ -485,7 +485,7 @@ static bool assign_na(struct interface *iface, struct dhcpv6_lease *a)
 	unsigned short xsubi[3] = { 0 };
 	time_t now = odhcpd_time();
 
-	/* Preconfigured assignment by static lease */
+	/* Preconfigured assignment: static lease, or the client's previous one */
 	if (a->assigned_host_id) {
 		list_for_each_entry(c, &iface->ia_assignments, head) {
 			if (!(c->flags & OAF_DHCPV6_NA) || c->assigned_host_id > a->assigned_host_id ) {
@@ -1510,7 +1510,8 @@ ssize_t dhcpv6_ia_handle_IAs(uint8_t *buf, size_t buflen, struct interface *ifac
 		}
 
 		/* Find an existing assignment */
-		struct dhcpv6_lease *c, *a = NULL;
+		struct dhcpv6_lease *c, *a = NULL, *expired = NULL;
+		uint64_t expired_id = 0;
 		list_for_each_entry(c, &iface->ia_assignments, head) {
 			/* If we're looking for a PD, is this a PD? */
 			if (is_pd && !(c->flags & OAF_DHCPV6_PD))
@@ -1520,9 +1521,13 @@ ssize_t dhcpv6_ia_handle_IAs(uint8_t *buf, size_t buflen, struct interface *ifac
 			if (is_na && !(c->flags & OAF_DHCPV6_NA))
 				continue;
 
-			/* Is this assignment still valid? */
-			if (!INFINITE_VALID(c->valid_until) && now >= c->valid_until)
+			/* Remember the client's own expired assignment, skip other expired ones */
+			if (!INFINITE_VALID(c->valid_until) && now >= c->valid_until) {
+				if (c->duid_len == duid_len && !memcmp(c->duid, duid, duid_len) &&
+				    c->iaid == ia->iaid && !c->removing)
+					expired = c;
 				continue;
+			}
 
 			/* Does the DUID match? */
 			if (c->duid_len != duid_len || memcmp(c->duid, duid, duid_len))
@@ -1591,6 +1596,23 @@ ssize_t dhcpv6_ia_handle_IAs(uint8_t *buf, size_t buflen, struct interface *ifac
 			a = NULL;
 		}
 
+		/*
+		 * Free the client's expired assignment (e.g. released just now, before the
+		 * cleanup timer ran) and give a new one the same address or prefix.
+		 */
+		if (!a && expired && (hdr->msg_type == DHCPV6_MSG_SOLICIT ||
+				      hdr->msg_type == DHCPV6_MSG_REQUEST ||
+				      hdr->msg_type == DHCPV6_MSG_REBIND)) {
+			if (is_pd && expired->length == reqlen)
+				expired_id = expired->assigned_subnet_id;
+			else if (is_na && !lease_cfg && !expired->lease_cfg &&
+				 !config_find_lease_cfg_by_hostid(iface, expired->assigned_host_id) &&
+				 !iid_registered(iface, expired->assigned_host_id, now))
+				expired_id = expired->assigned_host_id;
+
+			dhcpv6_end_lease(expired);
+		}
+
 proceed:
 		/* Generic message handling */
 		uint16_t status = DHCPV6_STATUS_OK;
@@ -1623,9 +1645,9 @@ proceed:
 						a->preferred_until = now;
 
 						if (is_na)
-							a->assigned_host_id = lease_cfg ? lease_cfg->hostid : 0;
+							a->assigned_host_id = lease_cfg ? lease_cfg->hostid : expired_id;
 						else
-							a->assigned_subnet_id = reqhint;
+							a->assigned_subnet_id = reqhint ? reqhint : expired_id;
 
 						if (first_key_valid)
 							memcpy(a->key, first_key, sizeof(a->key));
@@ -1779,7 +1801,7 @@ proceed:
 					dhcpv6_set_notify(a, DHCPV6_NOTIFY_RELEASE);
 				}
 
-				/* Immediately expire the lease */
+				/* Expire the lease, the cleanup timer frees it */
 				a->valid_until = now - 1;
 				break;
 

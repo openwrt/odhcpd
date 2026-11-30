@@ -761,6 +761,8 @@ void dhcpv4_lease_cfg_changed(struct dhcpv4_lease *lease, bool addr_changed);
 void dhcpv4_check_lease_cfgs(void);
 struct dhcpv4_lease *dhcpv4_find_lease_by_hwaddr(struct interface *iface, const uint8_t *hwaddr);
 void dhcpv4_end_lease(struct dhcpv4_lease *lease);
+bool dhcpv4_remove_active_lease(struct interface *iface, struct in_addr addr, const uint8_t *mac,
+				bool reconf, bool *reconfiguring);
 bool dhcpv4_setup_interface(struct interface *iface, bool enable);
 void dhcpv4_handle_msg(void *addr, void *data, size_t len,
 		       struct interface *iface, _o_unused void *dest_addr,

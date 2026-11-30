@@ -371,6 +371,16 @@ static void dhcpv4_start_reconf(struct dhcpv4_lease *lease)
 		dhcpv4_fr_start(lease);
 }
 
+/* Remove the lease once its client renews (the renewal gets a NAK) or the FORCERENEWs end */
+static void dhcpv4_start_removal(struct dhcpv4_lease *lease)
+{
+	lease->removing = true;
+
+	/* A FORCERENEW may already be on its way (server address change) */
+	if (!lease->fr_timer.cb)
+		dhcpv4_start_reconf(lease);
+}
+
 /*
  * The static lease config of an active lease has changed or has been deleted.
  * If the lease's address is affected, the lease is removed: if the client
@@ -398,11 +408,29 @@ void dhcpv4_lease_cfg_changed(struct dhcpv4_lease *lease, bool addr_changed)
 		return;
 	}
 
-	lease->removing = true;
+	dhcpv4_start_removal(lease);
+}
 
-	/* A FORCERENEW may already be on its way (server address change) */
-	if (!lease->fr_timer.cb)
-		dhcpv4_start_reconf(lease);
+/* Remove an active lease; with reconf, ask its client to renew first if it supports that */
+bool dhcpv4_remove_active_lease(struct interface *iface, struct in_addr addr, const uint8_t *mac,
+				bool reconf, bool *reconfiguring)
+{
+	struct dhcpv4_lease *lease;
+	time_t now = odhcpd_time();
+
+	/* Only the leases that ipv4leases lists, not the expired ones */
+	lease = avl_find_element(&iface->dhcpv4_leases, &addr, lease, iface_avl);
+	if (!lease || (!INFINITE_VALID(lease->valid_until) && lease->valid_until < now) ||
+	    (mac && memcmp(lease->hwaddr, mac, sizeof(lease->hwaddr))))
+		return false;
+
+	*reconfiguring = reconf && lease->bound && lease->accept_fr_nonce;
+	if (*reconfiguring)
+		dhcpv4_start_removal(lease);
+	else
+		dhcpv4_end_lease(lease);
+
+	return true;
 }
 
 /*

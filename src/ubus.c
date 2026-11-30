@@ -334,6 +334,170 @@ static int handle_add_lease_cfg(_o_unused struct ubus_context *ctx, _o_unused st
 	return UBUS_STATUS_INVALID_ARGUMENT;
 }
 
+/* IAIDs are u32, which JSON numbers above INT32_MAX turn into int64 */
+static bool get_iaid(struct blob_attr *attr, uint32_t *iaid)
+{
+	uint64_t val;
+
+	switch (blobmsg_type(attr)) {
+	case BLOBMSG_TYPE_INT32:
+		*iaid = blobmsg_get_u32(attr);
+		return true;
+	case BLOBMSG_TYPE_INT64:
+		val = blobmsg_get_u64(attr);
+		if (val > UINT32_MAX)
+			return false;
+		*iaid = val;
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void send_remove_reply(struct ubus_context *ctx, struct ubus_request_data *req,
+			      bool reconfiguring)
+{
+	blob_buf_init(&b, 0);
+	blobmsg_add_u8(&b, "reconfiguring", reconfiguring);
+	ubus_send_reply(ctx, req, b.head);
+}
+
+#ifdef DHCPV4_SUPPORT
+enum {
+	REMOVE4_ATTR_INTERFACE,
+	REMOVE4_ATTR_ADDRESS,
+	REMOVE4_ATTR_MAC,
+	REMOVE4_ATTR_RECONF,
+	REMOVE4_ATTR_MAX
+};
+
+static const struct blobmsg_policy remove4_attrs[REMOVE4_ATTR_MAX] = {
+	[REMOVE4_ATTR_INTERFACE] = { .name = "interface", .type = BLOBMSG_TYPE_STRING },
+	[REMOVE4_ATTR_ADDRESS] = { .name = "address", .type = BLOBMSG_TYPE_STRING },
+	[REMOVE4_ATTR_MAC] = { .name = "mac", .type = BLOBMSG_TYPE_STRING },
+	[REMOVE4_ATTR_RECONF] = { .name = "reconf", .type = BLOBMSG_TYPE_BOOL },
+};
+
+static int handle_remove_active_lease4(struct ubus_context *ctx, _o_unused struct ubus_object *obj,
+				       struct ubus_request_data *req, _o_unused const char *method,
+				       struct blob_attr *msg)
+{
+	struct blob_attr *tb[REMOVE4_ATTR_MAX];
+	struct ether_addr mac, *macp = NULL;
+	bool reconf, reconfiguring;
+	struct interface *iface;
+	struct in_addr addr;
+	const char *s;
+
+	blobmsg_parse(remove4_attrs, REMOVE4_ATTR_MAX, tb, blob_data(msg), blob_len(msg));
+
+	if (!tb[REMOVE4_ATTR_INTERFACE] || !tb[REMOVE4_ATTR_ADDRESS] ||
+	    inet_pton(AF_INET, blobmsg_get_string(tb[REMOVE4_ATTR_ADDRESS]), &addr) != 1)
+		return UBUS_STATUS_INVALID_ARGUMENT;
+
+	if (tb[REMOVE4_ATTR_MAC]) {
+		/* Either aa:bb:cc:dd:ee:ff or, as in ipv4leases, aabbccddeeff */
+		s = blobmsg_get_string(tb[REMOVE4_ATTR_MAC]);
+		if (!ether_aton_r(s, &mac) &&
+		    (strlen(s) != 2 * ETH_ALEN ||
+		     odhcpd_unhexlify(mac.ether_addr_octet, ETH_ALEN, s) != ETH_ALEN))
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		macp = &mac;
+	}
+
+	reconf = tb[REMOVE4_ATTR_RECONF] ? blobmsg_get_bool(tb[REMOVE4_ATTR_RECONF]) : true;
+
+	iface = avl_find_element(&interfaces, blobmsg_get_string(tb[REMOVE4_ATTR_INTERFACE]),
+				 iface, avl);
+	if (!iface || iface->dhcpv4 != MODE_SERVER)
+		return UBUS_STATUS_NOT_FOUND;
+
+	if (!dhcpv4_remove_active_lease(iface, addr, macp ? macp->ether_addr_octet : NULL,
+					reconf, &reconfiguring))
+		return UBUS_STATUS_NOT_FOUND;
+
+	send_remove_reply(ctx, req, reconfiguring);
+	return UBUS_STATUS_OK;
+}
+#endif /* DHCPV4_SUPPORT */
+
+enum {
+	REMOVE6_ATTR_INTERFACE,
+	REMOVE6_ATTR_DUID,
+	REMOVE6_ATTR_TYPE,
+	REMOVE6_ATTR_IAID,
+	REMOVE6_ATTR_RECONF,
+	REMOVE6_ATTR_MAX
+};
+
+static const struct blobmsg_policy remove6_attrs[REMOVE6_ATTR_MAX] = {
+	[REMOVE6_ATTR_INTERFACE] = { .name = "interface", .type = BLOBMSG_TYPE_STRING },
+	[REMOVE6_ATTR_DUID] = { .name = "duid", .type = BLOBMSG_TYPE_STRING },
+	[REMOVE6_ATTR_TYPE] = { .name = "type", .type = BLOBMSG_TYPE_STRING },
+	[REMOVE6_ATTR_IAID] = { .name = "iaid", .type = BLOBMSG_TYPE_UNSPEC },
+	[REMOVE6_ATTR_RECONF] = { .name = "reconf", .type = BLOBMSG_TYPE_BOOL },
+};
+
+static int handle_remove_active_lease6(struct ubus_context *ctx, _o_unused struct ubus_object *obj,
+				       struct ubus_request_data *req, _o_unused const char *method,
+				       struct blob_attr *msg)
+{
+	struct blob_attr *tb[REMOVE6_ATTR_MAX];
+	bool reconf, reconfiguring = false;
+	uint8_t duid[DUID_MAX_LEN];
+	struct interface *iface;
+	unsigned int type = 0;
+	uint32_t iaid = 0;
+	size_t duid_len;
+	const char *s;
+	bool found;
+
+	blobmsg_parse(remove6_attrs, REMOVE6_ATTR_MAX, tb, blob_data(msg), blob_len(msg));
+
+	if (!tb[REMOVE6_ATTR_INTERFACE] || !tb[REMOVE6_ATTR_DUID] || !tb[REMOVE6_ATTR_TYPE])
+		return UBUS_STATUS_INVALID_ARGUMENT;
+
+	/* IA leases need an IAID, registrations have none */
+	s = blobmsg_get_string(tb[REMOVE6_ATTR_TYPE]);
+	if (!strcmp(s, "na"))
+		type = OAF_DHCPV6_NA;
+	else if (!strcmp(s, "pd"))
+		type = OAF_DHCPV6_PD;
+	else if (strcmp(s, "self-generated"))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+
+	if (type && (!tb[REMOVE6_ATTR_IAID] || !get_iaid(tb[REMOVE6_ATTR_IAID], &iaid)))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+
+	if (!type && tb[REMOVE6_ATTR_IAID])
+		return UBUS_STATUS_INVALID_ARGUMENT;
+
+	s = blobmsg_get_string(tb[REMOVE6_ATTR_DUID]);
+	duid_len = strlen(s) / 2;
+	if (strlen(s) % 2 || duid_len < DUID_MIN_LEN || duid_len > DUID_MAX_LEN ||
+	    odhcpd_unhexlify(duid, duid_len, s) != (ssize_t)duid_len)
+		return UBUS_STATUS_INVALID_ARGUMENT;
+
+	reconf = tb[REMOVE6_ATTR_RECONF] ? blobmsg_get_bool(tb[REMOVE6_ATTR_RECONF]) : true;
+
+	iface = avl_find_element(&interfaces, blobmsg_get_string(tb[REMOVE6_ATTR_INTERFACE]),
+				 iface, avl);
+	if (!iface || iface->dhcpv6 != MODE_SERVER)
+		return UBUS_STATUS_NOT_FOUND;
+
+	if (type)
+		found = dhcpv6_remove_active_lease(iface, duid, duid_len, iaid, type, reconf,
+						   &reconfiguring);
+	else
+		found = dhcpv6_reg_remove(iface, duid, duid_len);
+
+	if (!found)
+		return UBUS_STATUS_NOT_FOUND;
+
+	send_remove_reply(ctx, req, reconfiguring);
+	return UBUS_STATUS_OK;
+}
+
 static struct ubus_method main_object_methods[] = {
 #ifdef DHCPV4_SUPPORT
 	{ .name = "ipv4leases", .handler = handle_dhcpv4_leases },
@@ -341,6 +505,10 @@ static struct ubus_method main_object_methods[] = {
 	{ .name = "ipv6leases", .handler = handle_dhcpv6_leases },
 	{ .name = "ipv6ra", .handler = handle_ra_pio },
 	UBUS_METHOD("add_lease", handle_add_lease_cfg, lease_cfg_attrs),
+#ifdef DHCPV4_SUPPORT
+	UBUS_METHOD("remove_active_lease4", handle_remove_active_lease4, remove4_attrs),
+#endif /* DHCPV4_SUPPORT */
+	UBUS_METHOD("remove_active_lease6", handle_remove_active_lease6, remove6_attrs),
 };
 
 static struct ubus_object_type main_object_type =

@@ -174,6 +174,8 @@ odhcpd currently exposes the following methods under the `dhcp` object path:
 | `ipv6leases`	| `none`	| Lists all currently active DHCPv6 leases per interface |
 | `ipv6ra`	| `none`	| Lists announced IPv6 prefixes per interface |
 | `add_lease`	| options as in the cfg `host` section | Creates a new static lease, the arguments need to be formatted as a valid JSON string |
+| `remove_active_lease4` | `interface,address[,mac][,reconf]` | Removes an active DHCPv4 lease |
+| `remove_active_lease6` | `interface,duid,type[,iaid][,reconf]` | Removes an active DHCPv6 lease or a client's registered addresses |
 
 These can be called by running e.g. `ubus call dhcp ipv6leases` on your OpenWrt
 device.
@@ -182,6 +184,18 @@ The replies of `ipv4leases`, `ipv6leases` and `ipv6ra` contain an `interface`
 table with an entry per logical interface (e.g. `lan`), which has the
 interface's `device` (e.g. `br-lan`) and its `leases` (or, for `ipv6ra`,
 `prefixes`).
+
+`remove_active_lease4`/`remove_active_lease6` remove one lease as listed by
+`ipv4leases`/`ipv6leases`, e.g. a stale lease whose client is gone. The lease
+is given by its `interface` and `address` (DHCPv4; `mac` is optional and must
+match if given), or by its `interface`, `duid` and `type` (DHCPv6): `na` (an
+entry with `ipv6-addr`) or `pd` (with `ipv6-prefix`), both with the entry's
+`iaid`, or `self-generated` (the addresses the client has registered).
+
+If the client supports it, it is first asked to renew (FORCERENEW or
+Reconfigure) and the lease is removed when it does, or when it doesn't answer;
+with `reconf` set to false, the lease is removed at once. The reply says which
+happened (`reconfiguring`).
 
 odhcpd sends the following notifications to the subscribers of the `dhcp`
 object:

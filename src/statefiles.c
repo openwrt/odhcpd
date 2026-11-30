@@ -32,13 +32,18 @@
 #include "dhcpv6-ia.h"
 #include "statefiles.h"
 
-static uint8_t statemd5[16];
-
-/* Set when a hosts file was moved or removed, to rewrite them without a lease change */
+/* Set when a hosts file was written or removed: send dhcp.hosts.update */
 static bool hosts_changed;
+
+/* Write the flagged files at most every STATEFILES_INTERVAL ms, the first change at once */
+#define STATEFILES_INTERVAL 2000
+
+static void statefiles_timer_cb(struct uloop_timeout *t);
+static struct uloop_timeout statefiles_timer = { .cb = statefiles_timer_cb };
 
 struct write_ctxt {
 	FILE *fp;
+	bool hash;	// hash the hosts entries into md5 instead of writing them
 	md5_ctx_t md5;
 	struct interface *iface;
 	time_t now; // CLOCK_MONOTONIC
@@ -398,9 +403,24 @@ out:
 	statefiles_finish_tmp_file(config.ra_piodir_fd, &fp, NULL, NULL);
 }
 
-static void statefiles_write_host(const char *ipbuf, const char *hostname, struct write_ctxt *ctxt)
+/* Write a hosts entry, or hash its parts (the line is built from them) */
+static void statefiles_write_host(struct write_ctxt *ctxt, int af, const void *addr,
+				  const char *hostname)
 {
+	char ipbuf[INET6_ADDRSTRLEN];
 	char exp_dn[DNS_MAX_NAME_LEN];
+
+	if (ctxt->hash) {
+		md5_hash(addr, af == AF_INET ? sizeof(struct in_addr) : sizeof(struct in6_addr),
+			 &ctxt->md5);
+		md5_hash(hostname, strlen(hostname) + 1, &ctxt->md5);
+		return;
+	}
+
+	if (!ctxt->fp)
+		return;
+
+	inet_ntop(af, addr, ipbuf, sizeof(ipbuf));
 
 	/* Since the DNS search-domain fallback was dropped, dns_search may
 	 * legitimately be NULL on interfaces with no configured domain. Skip
@@ -415,20 +435,13 @@ static void statefiles_write_host(const char *ipbuf, const char *hostname, struc
 		fprintf(ctxt->fp, "%s\t%s\n", ipbuf, hostname);
 }
 
-static bool statefiles_write_host6(struct write_ctxt *ctxt, struct dhcpv6_lease *lease,
+static void statefiles_write_host6(struct write_ctxt *ctxt, struct dhcpv6_lease *lease,
 				   struct in6_addr *addr)
 {
-	char ipbuf[INET6_ADDRSTRLEN];
-
 	if (!lease->hostname || !lease->hostname_valid || !(lease->flags & OAF_DHCPV6_NA))
-		return false;
+		return;
 
-	if (ctxt->fp) {
-		inet_ntop(AF_INET6, addr, ipbuf, sizeof(ipbuf));
-		statefiles_write_host(ipbuf, lease->hostname, ctxt);
-	}
-
-	return true;
+	statefiles_write_host(ctxt, AF_INET6, addr, lease->hostname);
 }
 
 static void statefiles_write_host6_cb(struct dhcpv6_lease *lease, struct in6_addr *addr, _o_unused uint8_t prefix_len,
@@ -439,23 +452,16 @@ static void statefiles_write_host6_cb(struct dhcpv6_lease *lease, struct in6_add
 	statefiles_write_host6(ctxt, lease, addr);
 }
 
-static bool statefiles_write_host4(struct write_ctxt *ctxt, struct dhcpv4_lease *lease)
+static void statefiles_write_host4(struct write_ctxt *ctxt, struct dhcpv4_lease *lease)
 {
-	char ipbuf[INET_ADDRSTRLEN];
-
 	if (!lease->hostname || !lease->hostname_valid)
-		return false;
+		return;
 
-	if (ctxt->fp) {
-		inet_ntop(AF_INET, &lease->ipv4, ipbuf, sizeof(ipbuf));
-		statefiles_write_host(ipbuf, lease->hostname, ctxt);
-	}
-
-	return true;
+	statefiles_write_host(ctxt, AF_INET, &lease->ipv4, lease->hostname);
 }
 
-/* Write or hash the registered addresses of ctxt->iface */
-static void statefiles_write_host_regs(struct write_ctxt *ctxt, bool hash)
+/* Write (or hash) the registered addresses of ctxt->iface */
+static void statefiles_write_host_regs(struct write_ctxt *ctxt)
 {
 	struct duid_rec *rec;
 	struct addr6_rec *a;
@@ -465,18 +471,10 @@ static void statefiles_write_host_regs(struct write_ctxt *ctxt, bool hash)
 		const char *name = dhcpv6_reg_hostname(rec, namebuf, ctxt->now);
 
 		list_for_each_entry(a, &rec->addr6_recs, duid_rec_list) {
-			char addr6buf[INET6_ADDRSTRLEN];
-
 			if (!INFINITE_VALID(a->valid_until) && a->valid_until <= ctxt->now)
 				continue;
 
-			if (hash) {
-				md5_hash(&a->addr6, sizeof(a->addr6), &ctxt->md5);
-				md5_hash(name, strlen(name), &ctxt->md5);
-			} else if (ctxt->fp) {
-				inet_ntop(AF_INET6, &a->addr6, addr6buf, sizeof(addr6buf));
-				statefiles_write_host(addr6buf, name, ctxt);
-			}
+			statefiles_write_host(ctxt, AF_INET6, &a->addr6, name);
 		}
 	}
 }
@@ -553,9 +551,13 @@ static void statefiles_remove_hosts(struct interface *iface)
 /* Move the hosts file to the directory it belongs in; with retry, reopen a failed directory */
 static void statefiles_place_hosts(struct interface *iface, bool retry)
 {
-	if (statefiles_place_file(iface, ODHCPD_HOSTS_FILE_PREFIX, statefiles_hosts_dir(iface),
-				  &iface->hosts_dir, &iface->hosts_dirfd, retry))
-		hosts_changed = true;
+	if (!statefiles_place_file(iface, ODHCPD_HOSTS_FILE_PREFIX, statefiles_hosts_dir(iface),
+				   &iface->hosts_dir, &iface->hosts_dirfd, retry))
+		return;
+
+	/* Write the file in its new place even if its entries are unchanged */
+	memset(iface->hosts_md5, 0, sizeof(iface->hosts_md5));
+	hosts_changed = true;
 }
 
 /* The directory an interface's lease file belongs in, NULL if it shouldn't have one */
@@ -577,54 +579,72 @@ static bool statefiles_place_leases(struct interface *iface, bool retry)
 				     &iface->lease_dir, &iface->lease_dirfd, retry);
 }
 
-static void statefiles_write_hosts(time_t now)
+/* Write (or hash) the hosts entries of ctxt->iface */
+static void statefiles_write_host_entries(struct write_ctxt *ctxt)
 {
-	struct write_ctxt ctxt = { .now = now };
+	struct interface *iface = ctxt->iface;
 
-	avl_for_each_element(&interfaces, ctxt.iface, avl) {
-		statefiles_place_hosts(ctxt.iface, false);
+	if (iface->dhcpv6 == MODE_SERVER) {
+		struct dhcpv6_lease *lease;
 
-		if (!ctxt.iface->hosts_dir || ctxt.iface->hosts_dirfd < 0)
-			continue;
+		list_for_each_entry(lease, &iface->ia_assignments, head) {
+			if (!lease->bound)
+				continue;
 
-		ctxt.fp = statefiles_open_tmp_file(ctxt.iface->hosts_dirfd);
-		if (!ctxt.fp)
-			continue;
+			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= ctxt->now)
+				continue;
 
-		if (ctxt.iface->dhcpv6 == MODE_SERVER) {
-			struct dhcpv6_lease *lease;
-
-			list_for_each_entry(lease, &ctxt.iface->ia_assignments, head) {
-				if (!lease->bound)
-					continue;
-
-				if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= now)
-					continue;
-
-				odhcpd_enum_addr6(ctxt.iface, lease, now,
-						  statefiles_write_host6_cb, &ctxt);
-			}
-
-			statefiles_write_host_regs(&ctxt, false);
+			odhcpd_enum_addr6(iface, lease, ctxt->now, statefiles_write_host6_cb, ctxt);
 		}
 
-		if (ctxt.iface->dhcpv4 == MODE_SERVER) {
-			struct dhcpv4_lease *lease;
-
-			avl_for_each_element(&ctxt.iface->dhcpv4_leases, lease, iface_avl) {
-				if (!lease->bound)
-					continue;
-
-				if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= now)
-					continue;
-
-				statefiles_write_host4(&ctxt, lease);
-			}
-		}
-
-		statefiles_finish_tmp_file(ctxt.iface->hosts_dirfd, &ctxt.fp,
-					   ODHCPD_HOSTS_FILE_PREFIX, ctxt.iface->name);
+		statefiles_write_host_regs(ctxt);
 	}
+
+	if (iface->dhcpv4 == MODE_SERVER) {
+		struct dhcpv4_lease *lease;
+
+		avl_for_each_element(&iface->dhcpv4_leases, lease, iface_avl) {
+			if (!lease->bound)
+				continue;
+
+			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= ctxt->now)
+				continue;
+
+			statefiles_write_host4(ctxt, lease);
+		}
+	}
+}
+
+/* Write an interface's hosts file if its entries changed; return true if it was written */
+static bool statefiles_write_hosts(struct interface *iface, time_t now)
+{
+	struct write_ctxt ctxt = { .iface = iface, .now = now, .hash = true };
+	uint8_t md5[16];
+
+	statefiles_place_hosts(iface, false);
+
+	if (!iface->hosts_dir || iface->hosts_dirfd < 0)
+		return false;
+
+	md5_begin(&ctxt.md5);
+	md5_hash(&iface->dns_search_len, sizeof(iface->dns_search_len), &ctxt.md5);
+	if (iface->dns_search_len)
+		md5_hash(iface->dns_search, iface->dns_search_len, &ctxt.md5);
+	statefiles_write_host_entries(&ctxt);
+	md5_end(md5, &ctxt.md5);
+
+	if (!memcmp(md5, iface->hosts_md5, sizeof(md5)))
+		return false;
+
+	ctxt.hash = false;
+	ctxt.fp = statefiles_open_tmp_file(iface->hosts_dirfd);
+	if (!ctxt.fp)
+		return false;
+
+	statefiles_write_host_entries(&ctxt);
+	statefiles_finish_tmp_file(iface->hosts_dirfd, &ctxt.fp, ODHCPD_HOSTS_FILE_PREFIX, iface->name);
+	memcpy(iface->hosts_md5, md5, sizeof(md5));
+	return true;
 }
 
 static void statefiles_write_state6_addr(struct dhcpv6_lease *lease, struct in6_addr *addr, uint8_t prefix_len,
@@ -632,11 +652,6 @@ static void statefiles_write_state6_addr(struct dhcpv6_lease *lease, struct in6_
 {
 	struct write_ctxt *ctxt = (struct write_ctxt *)arg;
 	char ipbuf[INET6_ADDRSTRLEN];
-
-	if (lease->hostname && lease->hostname_valid && lease->flags & OAF_DHCPV6_NA) {
-		md5_hash(addr, sizeof(*addr), &ctxt->md5);
-		md5_hash(lease->hostname, strlen(lease->hostname), &ctxt->md5);
-	}
 
 	if (!ctxt->fp)
 		return;
@@ -719,11 +734,6 @@ static void statefiles_write_state4(struct write_ctxt *ctxt, struct dhcpv4_lease
 	char ipbuf[INET6_ADDRSTRLEN];
 	char hostbuf[DNS_MAX_NAME_LEN * 4];
 
-	if (lease->hostname && lease->hostname_valid) {
-		md5_hash(&lease->ipv4, sizeof(lease->ipv4), &ctxt->md5);
-		md5_hash(lease->hostname, strlen(lease->hostname), &ctxt->md5);
-	}
-
 	if (!ctxt->fp)
 		return;
 
@@ -743,93 +753,114 @@ static void statefiles_write_state4(struct write_ctxt *ctxt, struct dhcpv4_lease
 		ntohl(lease->ipv4.s_addr), ipbuf);
 }
 
-/* Returns true if there are changes to be written to the hosts file(s) */
-static bool statefiles_write_state(time_t now)
+/* Write an interface's lease file */
+static void statefiles_write_leases(struct interface *iface, time_t now)
 {
 	struct write_ctxt ctxt = {
-		.fp = NULL,
+		.iface = iface,
 		.now = now,
 		.wall_time = time(NULL),
 	};
-	uint8_t newmd5[16];
 
-	md5_begin(&ctxt.md5);
+	statefiles_place_leases(iface, false);
 
-	avl_for_each_element(&interfaces, ctxt.iface, avl) {
-		statefiles_place_leases(ctxt.iface, false);
+	ctxt.fp = statefiles_open_tmp_file(iface->lease_dirfd);
+	if (!ctxt.fp)
+		return;
 
-		/* Return value unchecked, continue in order to get the md5 */
-		ctxt.fp = statefiles_open_tmp_file(ctxt.iface->lease_dirfd);
+	if (iface->dhcpv6 == MODE_SERVER) {
+		struct dhcpv6_lease *lease;
 
-		if (ctxt.iface->dhcpv6 == MODE_SERVER) {
-			struct dhcpv6_lease *lease;
+		list_for_each_entry(lease, &iface->ia_assignments, head) {
+			if (!lease->bound)
+				continue;
 
-			list_for_each_entry(lease, &ctxt.iface->ia_assignments, head) {
-				if (!lease->bound)
-					continue;
+			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= now)
+				continue;
 
-				if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= now)
-					continue;
-
-				statefiles_write_state6(&ctxt, lease);
-			}
-
-			statefiles_write_host_regs(&ctxt, true);
+			statefiles_write_state6(&ctxt, lease);
 		}
-
-		if (ctxt.iface->dhcpv4 == MODE_SERVER) {
-			struct dhcpv4_lease *lease;
-
-			avl_for_each_element(&ctxt.iface->dhcpv4_leases, lease, iface_avl) {
-				if (!lease->bound)
-					continue;
-
-				if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= now)
-					continue;
-
-				statefiles_write_state4(&ctxt, lease);
-			}
-		}
-
-		statefiles_finish_tmp_file(ctxt.iface->lease_dirfd, &ctxt.fp,
-					   ODHCPD_LEASE_FILE_PREFIX, ctxt.iface->name);
 	}
 
-	md5_end(newmd5, &ctxt.md5);
-	if (!memcmp(newmd5, statemd5, sizeof(newmd5)))
-		return false;
+	if (iface->dhcpv4 == MODE_SERVER) {
+		struct dhcpv4_lease *lease;
 
-	memcpy(statemd5, newmd5, sizeof(statemd5));
-	return true;
+		avl_for_each_element(&iface->dhcpv4_leases, lease, iface_avl) {
+			if (!lease->bound)
+				continue;
+
+			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until <= now)
+				continue;
+
+			statefiles_write_state4(&ctxt, lease);
+		}
+	}
+
+	statefiles_finish_tmp_file(iface->lease_dirfd, &ctxt.fp, ODHCPD_LEASE_FILE_PREFIX, iface->name);
 }
 
-bool statefiles_write()
+/* Write the files of the flagged interfaces; return true if there was anything to do */
+bool statefiles_write(void)
 {
 	time_t now = odhcpd_time();
+	struct interface *iface;
+	bool done = false;
 
-	if (!statefiles_write_state(now) && !hosts_changed)
-		return false;
+	avl_for_each_element(&interfaces, iface, avl) {
+		if (!iface->update_statefile)
+			continue;
 
-	statefiles_write_hosts(now);
-	ubus_bcast_hosts_update();
-	hosts_changed = false;
+		iface->update_statefile = false;
+		statefiles_write_leases(iface, now);
+		if (statefiles_write_hosts(iface, now))
+			hosts_changed = true;
+		done = true;
+	}
 
-	return true;
+	if (hosts_changed) {
+		ubus_bcast_hosts_update();
+		hosts_changed = false;
+		done = true;
+	}
+
+	return done;
 }
 
-/* After a configuration reload: move files whose directory changed, remove stale ones */
+/* Write at once when idle; after a write, wait STATEFILES_INTERVAL before the next one */
+static void statefiles_timer_cb(struct uloop_timeout *t)
+{
+	if (statefiles_write())
+		uloop_timeout_set(t, STATEFILES_INTERVAL);
+}
+
+static void statefiles_schedule(void)
+{
+	if (!statefiles_timer.pending)
+		uloop_timeout_set(&statefiles_timer, 0);
+}
+
+/* Mark an interface's lease and hosts files for writing */
+void statefiles_dirty(struct interface *iface)
+{
+	iface->update_statefile = true;
+	statefiles_schedule();
+}
+
+/*
+ * After a configuration reload: move files whose directory changed, remove stale ones. The
+ * reload marked all interfaces for writing, which writes the moved files in their new place.
+ */
 void statefiles_reload(void)
 {
 	struct interface *iface;
-	bool moved = false;
 
 	avl_for_each_element(&interfaces, iface, avl) {
 		statefiles_place_hosts(iface, true);
-		moved |= statefiles_place_leases(iface, true);
+		statefiles_place_leases(iface, true);
 	}
 
-	if (hosts_changed || moved)
-		statefiles_write();
+	if (hosts_changed)
+		statefiles_schedule();
 }
 
 /* The interface goes away: so do its hosts and lease files */
@@ -838,6 +869,9 @@ void statefiles_close_interface(struct interface *iface)
 	statefiles_remove_hosts(iface);
 	statefiles_remove_file(iface, ODHCPD_LEASE_FILE_PREFIX, &iface->lease_dir,
 			       &iface->lease_dirfd);
+
+	if (hosts_changed)
+		statefiles_schedule();
 }
 
 void statefiles_setup_dirfd(const char *path, int *dirfd)

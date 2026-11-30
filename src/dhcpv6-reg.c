@@ -21,6 +21,7 @@
 #include "odhcpd.h"
 #include "dhcpv6.h"
 #include "dhcpv6-ia.h"
+#include "statefiles.h"
 
 struct reg_match {
 	const struct in6_addr *addr6;
@@ -356,7 +357,7 @@ void dhcpv6_reg_handle_inform(struct interface *iface, struct sockaddr_in6 *src,
 
 reply:
 	if (changed)
-		iface->update_statefile = true;
+		statefiles_dirty(iface);
 
 	reg_send_reply(iface, src, hdr, duid, duid_len, ia_addr_opt,
 		       DHCPV6_OPT_HDR_SIZE + ia_addr_len);

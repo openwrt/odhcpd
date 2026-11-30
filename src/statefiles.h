@@ -19,6 +19,8 @@ void statefiles_write_prefix_information(struct interface *iface);
 
 bool statefiles_write(void);
 
+void statefiles_dirty(struct interface *iface);
+
 void statefiles_reload(void);
 
 void statefiles_close_interface(struct interface *iface);

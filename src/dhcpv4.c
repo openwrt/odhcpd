@@ -350,7 +350,7 @@ void dhcpv4_free_lease(struct dhcpv4_lease *lease)
 		dhcpv4_fr_stop(lease);
 
 	if (avl_find(&lease->iface->dhcpv4_leases, &lease->ipv4) == &lease->iface_avl) {
-		lease->iface->update_statefile = true;
+		statefiles_dirty(lease->iface);
 		avl_delete(&lease->iface->dhcpv4_leases, &lease->iface_avl);
 	}
 
@@ -566,7 +566,6 @@ out:
 	debug("Assigned %s IP address %s on %s", addr_type,
 	      inet_ntop(AF_INET, &lease->ipv4, ipv4_str, sizeof(ipv4_str)),
 	      iface->ifname);
-	iface->update_statefile = true;
 	return true;
 }
 
@@ -751,6 +750,10 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 			*req_leasetime = max_leasetime;
 
 		if (req_msg == DHCPV4_MSG_DISCOVER) {
+			/* Unbound leases aren't in the state files */
+			if (lease->bound)
+				statefiles_dirty(iface);
+
 			lease->bound = false;
 			*reply_incl_fr = req_accept_fr;
 			lease->valid_until = now;
@@ -790,7 +793,9 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 		return NULL;
 	}
 
-	iface->update_statefile = true;
+	if (req_msg != DHCPV4_MSG_DISCOVER)
+		statefiles_dirty(iface);
+
 	return lease;
 }
 
@@ -1821,7 +1826,6 @@ static void dhcpv4_valid_until_cb(struct uloop_timeout *event)
 {
 	struct interface *iface;
 	time_t now = odhcpd_time();
-	bool update_statefile = false;
 
 	avl_for_each_element(&interfaces, iface, avl) {
 		struct dhcpv4_lease *lease, *tmp;
@@ -1829,22 +1833,14 @@ static void dhcpv4_valid_until_cb(struct uloop_timeout *event)
 		if (iface->dhcpv4 != MODE_SERVER)
 			continue;
 
+		/* dhcpv4_free_lease() marks the state files for writing */
 		avl_for_each_element_safe(&iface->dhcpv4_leases, lease, iface_avl, tmp) {
 			if (!INFINITE_VALID(lease->valid_until) && lease->valid_until < now) {
 				ubus_bcast_dhcpv4_event("dhcp.expire4", iface->ifname, lease);
 				dhcpv4_free_lease(lease);
-				update_statefile = true;
 			}
 		}
-
-		if (iface->update_statefile) {
-			update_statefile = true;
-			iface->update_statefile = false;
-		}
 	}
-
-	if (update_statefile)
-		statefiles_write();
 
 	uloop_timeout_set(event, 5000);
 }

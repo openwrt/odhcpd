@@ -330,7 +330,7 @@ static void set_interface_defaults(struct interface *iface)
 	iface->ra_lifetime = ND_PREFERRED_LIMIT; /* RFC9096 §3.4 */
 	iface->ra_dns = true;
 	iface->pio_update = false;
-	iface->update_statefile = true;
+	statefiles_dirty(iface);
 }
 
 static void clean_interface(struct interface *iface)
@@ -1874,7 +1874,7 @@ void config_link_duid_rec(struct duid_rec *rec)
 	if (rec->lease_cfg) {
 		list_del_init(&rec->lease_cfg_list);
 		rec->lease_cfg = NULL;
-		rec->iface->update_statefile = true;
+		statefiles_dirty(rec->iface);
 	}
 
 	if (!lease_cfg)
@@ -1882,7 +1882,7 @@ void config_link_duid_rec(struct duid_rec *rec)
 
 	rec->lease_cfg = lease_cfg;
 	list_add_tail(&rec->lease_cfg_list, &lease_cfg->duid_recs);
-	rec->iface->update_statefile = true;
+	statefiles_dirty(rec->iface);
 
 	if (lease_cfg->ignore6 && duid_rec_del_addr6s(rec))
 		info("Ignoring the registered addresses of an ignored host on %s",
@@ -1913,7 +1913,7 @@ static void lease_cfg_unlink_duid_recs(struct lease_cfg *lease_cfg)
 	list_for_each_entry_safe(rec, tmp, &lease_cfg->duid_recs, lease_cfg_list) {
 		list_del_init(&rec->lease_cfg_list);
 		rec->lease_cfg = NULL;
-		rec->iface->update_statefile = true;
+		statefiles_dirty(rec->iface);
 
 		rec->refcnt++;
 		config_link_duid_rec(rec);
@@ -1929,7 +1929,7 @@ static void lease_cfg_update_duid_recs(struct lease_cfg *lease_cfg)
 	list_for_each_entry_safe(rec, tmp, &lease_cfg->duid_recs, lease_cfg_list) {
 		struct interface *iface = rec->iface;
 
-		iface->update_statefile = true;
+		statefiles_dirty(iface);
 
 		/* frees rec */
 		if (lease_cfg->ignore6 && duid_rec_del_addr6s(rec))
@@ -2525,13 +2525,7 @@ int odhcpd_run(void)
 	uloop_run();
 
 	/* Write out any pending lease changes before exiting */
-	struct interface *iface;
-	avl_for_each_element(&interfaces, iface, avl) {
-		if (iface->update_statefile) {
-			statefiles_write();
-			break;
-		}
-	}
+	statefiles_write();
 
 	return EXIT_SUCCESS;
 }

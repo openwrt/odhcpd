@@ -66,6 +66,10 @@ void dhcpv6_free_lease(struct dhcpv6_lease *a)
 	list_del(&a->head);
 	list_del(&a->lease_cfg_list);
 
+	/* Only bound leases are in the state files */
+	if (a->bound && a->iface)
+		statefiles_dirty(a->iface);
+
 	if (a->bound && (a->flags & OAF_DHCPV6_PD)) {
 		apply_lease(a, false);
 		/* recheck the registered addresses */
@@ -618,7 +622,7 @@ static void handle_addrlist_change(struct netevent_handler_info *info)
 	}
 
 	iface->addr6_db_check = true;
-	iface->update_statefile = true;
+	statefiles_dirty(iface);
 }
 
 static void finish_removal(struct dhcpv6_lease *a);
@@ -658,10 +662,6 @@ static void stop_reconf(struct dhcpv6_lease *a)
 
 static void finish_removal(struct dhcpv6_lease *a)
 {
-	/* Only bound leases are in the state/hosts files */
-	if (a->bound)
-		a->iface->update_statefile = true;
-
 	dhcpv6_free_lease(a);
 }
 
@@ -757,35 +757,22 @@ static void valid_until_cb(struct uloop_timeout *event)
 {
 	struct interface *iface;
 	time_t now = odhcpd_time();
-	bool update_statefile = false;
 
 	avl_for_each_element(&interfaces, iface, avl) {
 		struct dhcpv6_lease *a, *n;
-
-		if (iface->update_statefile) {
-			update_statefile = true;
-			iface->update_statefile = false;
-		}
 
 		if (iface->dhcpv6 != MODE_SERVER)
 			continue;
 
 		list_for_each_entry_safe(a, n, &iface->ia_assignments, head) {
-			if (a->duid_len > 0 && !INFINITE_VALID(a->valid_until) && a->valid_until < now) {
-				/* Only bound leases are in the state/hosts files */
-				if (a->bound)
-					update_statefile = true;
-
+			/* dhcpv6_free_lease() marks the state files for writing */
+			if (a->duid_len > 0 && !INFINITE_VALID(a->valid_until) && a->valid_until < now)
 				dhcpv6_free_lease(a);
-			}
 		}
 
 		if (dhcpv6_reg_timer(iface, now))
-			update_statefile = true;
+			statefiles_dirty(iface);
 	}
-
-	if (update_statefile)
-		statefiles_write();
 
 	uloop_timeout_set(event, 1000);
 }
@@ -1609,6 +1596,9 @@ proceed:
 				switch (hdr->msg_type) {
 				case DHCPV6_MSG_SOLICIT:
 					if (!rapid_commit) {
+						if (a->bound)
+							statefiles_dirty(iface);
+
 						a->bound = false;
 						a->valid_until = now + 60;
 						break;
@@ -1741,7 +1731,9 @@ status:
 		break;
 	}
 
-	iface->update_statefile = true;
+	/* A solicitation only changes the state files if it unbinds a lease (marked above) */
+	if (hdr->msg_type != DHCPV6_MSG_SOLICIT || rapid_commit)
+		statefiles_dirty(iface);
 
 out:
 	return response_len;

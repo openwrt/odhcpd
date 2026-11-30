@@ -74,7 +74,7 @@ and may also receive information from ubus
 | Option		| Type	|Default| Description |
 | :-------------------- | :---- | :---- | :---------- |
 | interface		|string	|`<name of UCI section>`| logical OpenWrt interface |
-| ifname		|string	|`<resolved from logical>`| physical network interface |
+| ifname		|string	|`<resolved from logical>`| network device |
 | networkid		|string	|same as ifname| compat. alias for ifname |
 | master		|bool	| 0	| is a master interface for relaying |
 | ra			|string	|disabled| Router Advert service [disabled\|server\|relay\|hybrid] |
@@ -177,6 +177,11 @@ odhcpd currently exposes the following methods under the `dhcp` object path:
 
 These can be called by running e.g. `ubus call dhcp ipv6leases` on your OpenWrt
 device.
+
+The replies of `ipv4leases`, `ipv6leases` and `ipv6ra` contain an `interface`
+table with an entry per logical interface (e.g. `lan`), which has the
+interface's `device` (e.g. `br-lan`) and its `leases` (or, for `ipv6ra`,
+`prefixes`).
 
 odhcpd sends the following notifications to the subscribers of the `dhcp`
 object:

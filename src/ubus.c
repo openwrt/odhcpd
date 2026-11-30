@@ -19,6 +19,15 @@ static uint32_t objid = 0;
 static struct ubus_request req_dump = { .list = LIST_HEAD_INIT(req_dump.list) };
 static struct ubus_request req_service_event = { .list = LIST_HEAD_INIT(req_service_event.list) };
 
+/* Open the table of an interface in the "interface" table of a reply */
+static void *blobmsg_open_iface(struct interface *iface)
+{
+	void *t = blobmsg_open_table(&b, iface->name);
+
+	blobmsg_add_string(&b, "device", iface->ifname);
+	return t;
+}
+
 #ifdef DHCPV4_SUPPORT
 static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_object *obj,
 		struct ubus_request_data *req, _o_unused const char *method,
@@ -26,16 +35,16 @@ static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_
 {
 	struct interface *iface;
 	time_t now = odhcpd_time();
-	void *a;
+	void *iface_tbl;
 
 	blob_buf_init(&b, 0);
-	a = blobmsg_open_table(&b, "device");
+	iface_tbl = blobmsg_open_table(&b, "interface");
 
 	avl_for_each_element(&interfaces, iface, avl) {
 		if (iface->dhcpv4 != MODE_SERVER)
 			continue;
 
-		void *i = blobmsg_open_table(&b, iface->ifname);
+		void *i = blobmsg_open_iface(iface);
 		void *j = blobmsg_open_array(&b, "leases");
 		struct dhcpv4_lease *c;
 
@@ -87,7 +96,7 @@ static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_
 		blobmsg_close_table(&b, i);
 	}
 
-	blobmsg_close_table(&b, a);
+	blobmsg_close_table(&b, iface_tbl);
 	ubus_send_reply(ctx, req, b.head);
 
 	return 0;
@@ -186,16 +195,16 @@ static int handle_dhcpv6_leases(_o_unused struct ubus_context *ctx, _o_unused st
 {
 	struct interface *iface;
 	time_t now = odhcpd_time();
-	void *dev_tbl;
+	void *iface_tbl;
 
 	blob_buf_init(&b, 0);
-	dev_tbl = blobmsg_open_table(&b, "device");
+	iface_tbl = blobmsg_open_table(&b, "interface");
 
 	avl_for_each_element(&interfaces, iface, avl) {
 		if (iface->dhcpv6 != MODE_SERVER)
 			continue;
 
-		void *i = blobmsg_open_table(&b, iface->ifname);
+		void *i = blobmsg_open_iface(iface);
 		void *j = blobmsg_open_array(&b, "leases");
 
 		struct dhcpv6_lease *a, *border;
@@ -248,7 +257,7 @@ static int handle_dhcpv6_leases(_o_unused struct ubus_context *ctx, _o_unused st
 		blobmsg_close_table(&b, i);
 	}
 
-	blobmsg_close_table(&b, dev_tbl);
+	blobmsg_close_table(&b, iface_tbl);
 	ubus_send_reply(ctx, req, b.head);
 
 	return 0;
@@ -261,19 +270,20 @@ static int handle_ra_pio(_o_unused struct ubus_context *ctx, _o_unused struct ub
 	char ipv6_str[INET6_ADDRSTRLEN];
 	time_t now = odhcpd_time();
 	struct interface *iface;
-	void *interfaces_blob;
+	void *iface_tbl;
 
 	blob_buf_init(&b, 0);
 
-	interfaces_blob = blobmsg_open_table(&b, "interfaces");
+	iface_tbl = blobmsg_open_table(&b, "interface");
 
 	avl_for_each_element(&interfaces, iface, avl) {
-		void *interface_blob;
+		void *tbl, *prefixes;
 
 		if (iface->ra != MODE_SERVER)
 			continue;
 
-		interface_blob = blobmsg_open_array(&b, iface->ifname);
+		tbl = blobmsg_open_iface(iface);
+		prefixes = blobmsg_open_array(&b, "prefixes");
 
 		for (size_t i = 0; i < iface->pio_cnt; i++) {
 			struct ra_pio *cur_pio = &iface->pios[i];
@@ -300,10 +310,11 @@ static int handle_ra_pio(_o_unused struct ubus_context *ctx, _o_unused struct ub
 			blobmsg_close_table(&b, cur_pio_blob);
 		}
 
-		blobmsg_close_array(&b, interface_blob);
+		blobmsg_close_array(&b, prefixes);
+		blobmsg_close_table(&b, tbl);
 	}
 
-	blobmsg_close_table(&b, interfaces_blob);
+	blobmsg_close_table(&b, iface_tbl);
 
 	ubus_send_reply(ctx, req, b.head);
 

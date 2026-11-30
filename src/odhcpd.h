@@ -322,7 +322,7 @@ struct lease_cfg {
 	size_t duid_count;
 	struct duid *duids;
 	size_t iface_count;		// 0 = any interface
-	char **ifaces;			// sorted interface names
+	char **iface_names;		// sorted interface names
 	uint32_t leasetime;		// duration of granted leases, UINT32_MAX = inf
 	char *hostname;
 	char *uci_section;		// NULL if not from UCI (e.g. ubus)

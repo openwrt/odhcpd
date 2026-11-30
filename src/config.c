@@ -612,7 +612,7 @@ static bool parse_duid(struct duid *duid, struct blob_attr *c)
 	return true;
 }
 
-static int cmp_ifname(const void *a, const void *b)
+static int cmp_iface_name(const void *a, const void *b)
 {
 	return strcmp(*(char * const *)a, *(char * const *)b);
 }
@@ -626,9 +626,9 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 	int duid_count = 0;
 	struct duid *duids;
 	int iface_count = 0;
-	size_t ifnames_len = 0;
-	char **ifaces;
-	char *ifnames;
+	size_t names_buf_len = 0;
+	char **iface_names;
+	char *names_buf;
 
 	blobmsg_parse(lease_cfg_attrs, LEASE_CFG_ATTR_MAX, tb, blob_data(ba), blob_len(ba));
 
@@ -656,15 +656,15 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 			if (!*blobmsg_get_string(cur))
 				goto err;
 
-			ifnames_len += strlen(blobmsg_get_string(cur)) + 1;
+			names_buf_len += strlen(blobmsg_get_string(cur)) + 1;
 		}
 	}
 
 	lease_cfg = calloc_a(sizeof(*lease_cfg),
 			     &macs, mac_count * sizeof(*macs),
 			     &duids, duid_count * sizeof(*duids),
-			     &ifaces, iface_count * sizeof(*ifaces),
-			     &ifnames, ifnames_len);
+			     &iface_names, iface_count * sizeof(*iface_names),
+			     &names_buf, names_buf_len);
 	if (!lease_cfg)
 		goto err;
 
@@ -700,15 +700,15 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		int i = 0;
 
 		lease_cfg->iface_count = iface_count;
-		lease_cfg->ifaces = ifaces;
+		lease_cfg->iface_names = iface_names;
 
 		blobmsg_for_each_attr(cur, c, rem) {
-			ifaces[i++] = strcpy(ifnames, blobmsg_get_string(cur));
-			ifnames += strlen(ifnames) + 1;
+			iface_names[i++] = strcpy(names_buf, blobmsg_get_string(cur));
+			names_buf += strlen(names_buf) + 1;
 		}
 
 		/* Sorted, so that the order in the config doesn't change the key */
-		qsort(ifaces, iface_count, sizeof(*ifaces), cmp_ifname);
+		qsort(iface_names, iface_count, sizeof(*iface_names), cmp_iface_name);
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_NAME])) {
@@ -2015,7 +2015,7 @@ static int lease_cfg_cmp(const void *k1, const void *k2, _o_unused void *ptr)
 		return lease_cfg1->iface_count - lease_cfg2->iface_count;
 
 	for (size_t i = 0; i < lease_cfg1->iface_count; i++) {
-		cmp = strcmp(lease_cfg1->ifaces[i], lease_cfg2->ifaces[i]);
+		cmp = strcmp(lease_cfg1->iface_names[i], lease_cfg2->iface_names[i]);
 		if (cmp)
 			return cmp;
 	}
@@ -2136,7 +2136,7 @@ lease_cfg_iface_match(const struct lease_cfg *lease_cfg, const struct interface 
 		return LEASE_CFG_IFACE_ANY;
 
 	for (size_t i = 0; i < lease_cfg->iface_count; i++)
-		if (!strcmp(lease_cfg->ifaces[i], iface->name))
+		if (!strcmp(lease_cfg->iface_names[i], iface->name))
 			return LEASE_CFG_IFACE_LISTED;
 
 	return LEASE_CFG_IFACE_NONE;

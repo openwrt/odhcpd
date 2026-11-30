@@ -715,7 +715,7 @@ dhcpv4_lease(struct interface *iface, enum dhcpv4_msg req_msg, const uint8_t *re
 			/* Create new binding */
 			lease = dhcpv4_alloc_lease(iface, req_mac, ETH_ALEN, duid, duid_len, iaid);
 			if (!lease) {
-				warn("Failed to allocate memory for DHCPv4 lease on interface %s", iface->ifname);
+				warn("Failed to allocate memory for DHCPv4 lease on interface %s", iface->name);
 				return NULL;
 			}
 

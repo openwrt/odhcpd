@@ -42,6 +42,7 @@ static uint32_t serial = 0;
 struct odhcpd_ref_ip {
 	struct list_head head;
 	int ref_cnt;
+	bool readded;				// re-added to the interface by odhcpd
 	struct odhcpd_ipaddr addr;
 };
 
@@ -56,7 +57,8 @@ static void decr_ref_cnt_ip(struct odhcpd_ref_ip **ptr, struct interface *iface)
 	struct odhcpd_ref_ip *ip = *ptr;
 
 	if (--ip->ref_cnt == 0) {
-		netlink_setup_addr(&ip->addr, iface->ifindex, false, false);
+		if (ip->readded)
+			netlink_setup_addr(&ip->addr, iface->ifindex, false, false);
 
 		list_del(&ip->head);
 		free(ip);
@@ -70,11 +72,23 @@ static bool addr_is_fr_ip(struct interface *iface, struct in_addr *addr)
 	struct odhcpd_ref_ip *p;
 
 	list_for_each_entry(p, &iface->dhcpv4_fr_ips, head) {
-		if (addr->s_addr == p->addr.addr.in.s_addr)
+		if (p->readded && addr->s_addr == p->addr.addr.in.s_addr)
 			return true;
 	}
 
 	return false;
+}
+
+/* Drop the FORCERENEW references to the current server address */
+static void dhcpv4_fr_drop_own_ip(struct interface *iface)
+{
+	struct dhcpv4_lease *lease;
+
+	avl_for_each_element(&iface->dhcpv4_leases, lease, iface_avl) {
+		if (lease->fr_ip && !lease->fr_ip->readded &&
+		    lease->fr_ip->addr.addr.in.s_addr == iface->dhcpv4_own_ip.addr.in.s_addr)
+			decr_ref_cnt_ip(&lease->fr_ip, iface);
+	}
 }
 
 static bool leases_require_fr(struct interface *iface, struct odhcpd_ipaddr *oaddr)
@@ -1834,6 +1848,7 @@ static void dhcpv4_addrlist_change(struct interface *iface)
 	struct dhcpv4_lease *lease;
 
 	dhcpv4_setup_addresses(iface);
+	dhcpv4_fr_drop_own_ip(iface);
 
 	if ((ip.addr.in.s_addr & ip.netmask) ==
 	    (iface->dhcpv4_own_ip.addr.in.s_addr & iface->dhcpv4_own_ip.netmask))
@@ -1854,6 +1869,7 @@ static void dhcpv4_addrlist_change(struct interface *iface)
 		warn("Failed to add ip address on %s", iface->name);
 		return;
 	}
+	a->readded = true;
 
 	avl_for_each_element(&iface->dhcpv4_leases, lease, iface_avl) {
 		if (lease->bound && lease->fr_ip && !lease->fr_cnt) {

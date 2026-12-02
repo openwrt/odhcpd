@@ -622,6 +622,8 @@ static void handle_client_request(void *addr, void *data, size_t len,
 			break;
 
 		case DHCPV6_OPT_DNR:
+			if (dnrs) break;
+
 			for (size_t j = 0; j < iface->dnr_cnt; j++) {
 				struct dnr_options *dnr = &iface->dnr[j];
 

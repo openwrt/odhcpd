@@ -1307,7 +1307,9 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 	}
 
 	if ((c = tb[IFACE_ATTR_DHCPV4])) {
-		if ((mode = parse_mode(blobmsg_get_string(c))) >= 0) {
+		/* There is no DHCPv4 relay (nor hybrid mode) */
+		mode = parse_mode(blobmsg_get_string(c));
+		if (mode == MODE_DISABLED || mode == MODE_SERVER) {
 			iface->dhcpv4 = config.main_dhcpv4 ? mode : MODE_DISABLED;
 
 			if (iface->dhcpv4 != MODE_DISABLED)

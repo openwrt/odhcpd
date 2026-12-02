@@ -1464,7 +1464,8 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 
 		case DHCPV4_OPT_CAPTIVE_PORTAL:
 			size_t uri_len = iface->captive_portal_uri_len;
-			if (uri_len == 0 || uri_len > UINT8_MAX)
+			if (iov[IOV_CAPTIVE_PORTAL].iov_len || uri_len == 0 ||
+			    uri_len > UINT8_MAX)
 				break;
 
 			uint8_t *buf = alloca(2 + uri_len);

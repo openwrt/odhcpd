@@ -805,6 +805,7 @@ size_t dhcpv6_get_server_duid(const struct interface *iface, uint8_t duid[DUID_M
 void dhcpv6_reg_handle_inform(struct interface *iface, struct sockaddr_in6 *src,
 			      const void *data, size_t len);
 bool dhcpv6_reg_timer(struct interface *iface, time_t now);
+bool dhcpv6_reg_remove(struct interface *iface, const uint8_t *duid, size_t duid_len);
 #define DHCPV6_REG_HOSTNAME_LEN 64
 const char *dhcpv6_reg_hostname(const struct duid_rec *rec, char buf[DHCPV6_REG_HOSTNAME_LEN],
 				time_t now);

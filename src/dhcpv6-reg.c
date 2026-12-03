@@ -117,6 +117,18 @@ bool dhcpv6_reg_timer(struct interface *iface, time_t now)
 	return changed;
 }
 
+/* Remove the registrations of a client, return true if it had any */
+bool dhcpv6_reg_remove(struct interface *iface, const uint8_t *duid, size_t duid_len)
+{
+	struct duid_rec *rec = duid_rec_find(iface, duid, duid_len);
+
+	if (!rec || !duid_rec_del_addr6s(rec))
+		return false;
+
+	statefiles_dirty(iface);
+	return true;
+}
+
 /*
  * Get the hostname of a client DUID: from its host section, its Client FQDN
  * option, a DHCPv4 lease with the same MAC, or else "dyn-<DUID>" (in buf)

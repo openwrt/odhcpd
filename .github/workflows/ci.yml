@@ -14,6 +14,7 @@ jobs:
     with:
       package: odhcpd
       packages: odhcpd odhcpd-ipv6only
+      sdk_branch: openwrt-25.12
 
   native:
     name: Build native ${{ matrix.variant }}

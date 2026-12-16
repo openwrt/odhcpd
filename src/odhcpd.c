@@ -419,7 +419,8 @@ static void odhcpd_receive_packets(struct uloop_fd *u, _o_unused unsigned int ev
 {
 	struct odhcpd_event *e = container_of(u, struct odhcpd_event, uloop);
 
-	uint8_t data_buf[8192], cmsg_buf[128];
+	static uint8_t data_buf[8192];
+	uint8_t cmsg_buf[128];
 	union {
 		struct sockaddr_in6 in6;
 		struct sockaddr_in in;

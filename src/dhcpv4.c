@@ -863,6 +863,14 @@ static void dhcpv4_set_dest_addr(const struct interface *iface,
 		dest->sin_addr = req->giaddr;
 		dest->sin_port = htons(DHCPV4_SERVER_PORT);
 
+	} else if (reply_msg == DHCPV4_MSG_NAK) {
+		/*
+		 * without a relay agent, a DHCPNAK is always broadcast, the client's
+		 * configuration might be wrong (RFC 2131, §4.1, §4.3.2)
+		 */
+		dest->sin_addr.s_addr = INADDR_BROADCAST;
+		dest->sin_port = htons(DHCPV4_CLIENT_PORT);
+
 	} else if (req->ciaddr.s_addr && req->ciaddr.s_addr != dest->sin_addr.s_addr) {
 		/*
 		 * client has existing configuration (ciaddr is set) AND this
@@ -875,14 +883,6 @@ static void dhcpv4_set_dest_addr(const struct interface *iface,
 		   req->hlen != reply->hlen || !reply->yiaddr.s_addr) {
 		/*
 		 * client requests a broadcast reply OR we can't offer an IP
-		 */
-		dest->sin_addr.s_addr = INADDR_BROADCAST;
-		dest->sin_port = htons(DHCPV4_CLIENT_PORT);
-
-	} else if (!req->ciaddr.s_addr && reply_msg == DHCPV4_MSG_NAK) {
-		/*
-		 * client has no previous configuration -> no IP, so we need to
-		 * reply with a broadcast packet
 		 */
 		dest->sin_addr.s_addr = INADDR_BROADCAST;
 		dest->sin_port = htons(DHCPV4_CLIENT_PORT);
@@ -1132,6 +1132,7 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 	bool reply_incl_fr = false;
 	struct dhcpv4_lease *lease = NULL;
 	uint32_t fr_serverid = INADDR_ANY;
+	bool nak;
 
 	if (iface->dhcpv4 == MODE_DISABLED)
 		return;
@@ -1248,10 +1249,6 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 			 * client changed the network or the network has been changed. The reply
 			 * type is set to DHCPV4_MSG_NAK, because the client should not use that IP.
 			 *
-			 * For modern devices we build an answer that includes a valid IP, like
-			 * a DHCPV4_MSG_ACK. The client will use that IP and doesn't need to
-			 * perform additional DHCP round trips.
-			 *
 			 * Buggy clients do serverid checking in nack messages; therefore set the
 			 * serverid in nack messages triggered by a previous force renew equal to
 			 * the server id in use at that time by the server
@@ -1259,18 +1256,23 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 			 */
 			if (fr_serverid)
 				reply_serverid.data = fr_serverid;
-
-			if (req->ciaddr.s_addr &&
-			    ((iface->dhcpv4_start_ip.s_addr & iface->dhcpv4_own_ip.netmask) !=
-			     (req->ciaddr.s_addr & iface->dhcpv4_own_ip.netmask)))
-				req->ciaddr.s_addr = INADDR_ANY;
 		}
 		break;
 	}
 
+	nak = reply_msg.data == DHCPV4_MSG_NAK;
+
 	/* Note: each option might get called more than once */
 	for (size_t i = 0; i < sizeof(std_opts) + req_opts_len; i++) {
 		uint8_t r_opt = i < sizeof(std_opts) ? std_opts[i] : req_opts[i - sizeof(std_opts)];
+
+		/*
+		 * A DHCPNAK carries no configuration: no address and only the message type, server
+		 * and client identifiers (RFC 2131, Table 3). Clients restart the configuration
+		 * process when they get one (RFC 2131, §3.2, §4.4) and never look at anything else.
+		 */
+		if (nak && r_opt != DHCPV4_OPT_CLIENTID)
+			continue;
 
 		switch (r_opt) {
 		case DHCPV4_OPT_NETMASK:
@@ -1513,7 +1515,15 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 		}
 	}
 
-	if (lease)
+	if (nak) {
+		reply.siaddr.s_addr = INADDR_ANY;
+
+		/* The relay agent has to broadcast it (RFC 2131, §4.3.2) */
+		if (req->giaddr.s_addr)
+			reply.flags |= htons(DHCPV4_FLAG_BROADCAST);
+	}
+
+	if (lease && !nak)
 		reply.yiaddr = lease->ipv4;
 
 	memcpy(reply.chaddr, req->chaddr, sizeof(reply.chaddr));

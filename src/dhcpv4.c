@@ -1283,7 +1283,9 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 		case DHCPV4_OPT_ROUTER:
 			iov[IOV_ROUTER].iov_len = sizeof(reply_router);
 			if (iface->dhcpv4_routers_cnt) {
-				reply_router.len = iface->dhcpv4_routers_cnt * sizeof(*iface->dhcpv4_routers);
+				reply_router.len = min(iface->dhcpv4_routers_cnt,
+						UINT8_MAX / sizeof(*iface->dhcpv4_routers)) *
+						sizeof(*iface->dhcpv4_routers);
 				iov[IOV_ROUTER_ADDR].iov_base = iface->dhcpv4_routers;
 			} else {
 				reply_router.len = sizeof(iface->dhcpv4_own_ip.addr.in);
@@ -1295,7 +1297,9 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 		case DHCPV4_OPT_DNSSERVER:
 			iov[IOV_DNSSERVER].iov_len = sizeof(reply_dnsserver);
 			if (iface->dns_addrs4_cnt) {
-				reply_dnsserver.len = iface->dns_addrs4_cnt * sizeof(*iface->dns_addrs4);
+				reply_dnsserver.len = min(iface->dns_addrs4_cnt,
+						UINT8_MAX / sizeof(*iface->dns_addrs4)) *
+						sizeof(*iface->dns_addrs4);
 				iov[IOV_DNSSERVER_ADDRS].iov_base = iface->dns_addrs4;
 			} else {
 				reply_dnsserver.len = sizeof(iface->dhcpv4_own_ip.addr.in);

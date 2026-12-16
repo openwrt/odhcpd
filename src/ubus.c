@@ -11,10 +11,19 @@
 #include "dhcpv4.h"
 #include "statefiles.h"
 
+struct ubus_iface {
+	char *name;
+	char *ifname;
+	struct blob_attr *data;
+	bool has_prefix;
+	bool has_data;
+};
+
 static struct ubus_context *ubus = NULL;
 static struct ubus_subscriber netifd;
 static struct blob_buf b;
-static struct blob_attr *dump = NULL;
+static struct ubus_iface *dump_ifaces = NULL;
+static size_t dump_iface_cnt = 0;
 static uint32_t objid = 0;
 static struct ubus_request req_dump = { .list = LIST_HEAD_INIT(req_dump.list) };
 static struct ubus_request req_service_event = { .list = LIST_HEAD_INIT(req_service_event.list) };
@@ -566,16 +575,81 @@ static const struct blobmsg_policy iface_attrs[IFACE_ATTR_MAX] = {
 	[IFACE_ATTR_ADDRESS] = { .name = "ipv6-address", .type = BLOBMSG_TYPE_ARRAY },
 };
 
+static void free_dump_ifaces(void)
+{
+	for (size_t i = 0; i < dump_iface_cnt; i++) {
+		free(dump_ifaces[i].name);
+		free(dump_ifaces[i].ifname);
+		free(dump_ifaces[i].data);
+	}
+	free(dump_ifaces);
+	dump_ifaces = NULL;
+	dump_iface_cnt = 0;
+}
+
+static bool attr_has_prefix(struct blob_attr *cur)
+{
+	struct blob_attr *d;
+	unsigned drem;
+
+	if (!cur || blobmsg_type(cur) != BLOBMSG_TYPE_ARRAY || !blobmsg_check_attr(cur, false))
+		return false;
+
+	blobmsg_for_each_attr(d, cur, drem)
+		return true;
+
+	return false;
+}
+
 static void handle_dump(_o_unused struct ubus_request *req, _o_unused int type, struct blob_attr *msg)
 {
 	struct blob_attr *tb[DUMP_ATTR_MAX];
+	struct blob_attr *a;
+	unsigned rem;
+	size_t cnt = 0;
+
 	blobmsg_parse(dump_attrs, DUMP_ATTR_MAX, tb, blob_data(msg), blob_len(msg));
 
 	if (!tb[DUMP_ATTR_INTERFACE])
 		return;
 
-	free(dump);
-	dump = blob_memdup(tb[DUMP_ATTR_INTERFACE]);
+	free_dump_ifaces();
+
+	blobmsg_for_each_attr(a, tb[DUMP_ATTR_INTERFACE], rem)
+		cnt++;
+
+	if (cnt) {
+		dump_ifaces = calloc(cnt, sizeof(*dump_ifaces));
+		if (!dump_ifaces)
+			return;
+	}
+
+	blobmsg_for_each_attr(a, tb[DUMP_ATTR_INTERFACE], rem) {
+		struct blob_attr *itb[IFACE_ATTR_MAX];
+		struct ubus_iface *ui;
+
+		blobmsg_parse(iface_attrs, IFACE_ATTR_MAX, itb, blobmsg_data(a), blobmsg_data_len(a));
+		if (!itb[IFACE_ATTR_INTERFACE])
+			continue;
+
+		ui = &dump_ifaces[dump_iface_cnt];
+		ui->name = strdup(blobmsg_get_string(itb[IFACE_ATTR_INTERFACE]));
+		if (!ui->name)
+			continue;
+
+		if (itb[IFACE_ATTR_IFNAME])
+			ui->ifname = strdup(blobmsg_get_string(itb[IFACE_ATTR_IFNAME]));
+
+		if (itb[IFACE_ATTR_DATA]) {
+			ui->has_data = true;
+			if (blobmsg_data_len(itb[IFACE_ATTR_DATA]) > 0)
+				ui->data = blob_memdup(itb[IFACE_ATTR_DATA]);
+		}
+
+		ui->has_prefix = attr_has_prefix(itb[IFACE_ATTR_PREFIX]);
+		dump_iface_cnt++;
+	}
+
 	odhcpd_reload();
 }
 
@@ -623,24 +697,17 @@ static int handle_update(_o_unused struct ubus_context *ctx, _o_unused struct ub
 
 void ubus_apply_network(void)
 {
-	struct blob_attr *a;
-	unsigned rem;
-
-	if (!dump)
-		return;
-
-	blobmsg_for_each_attr(a, dump, rem) {
-		struct blob_attr *tb[IFACE_ATTR_MAX];
-		blobmsg_parse(iface_attrs, IFACE_ATTR_MAX, tb, blobmsg_data(a), blobmsg_data_len(a));
-
-		if (!tb[IFACE_ATTR_INTERFACE] || !tb[IFACE_ATTR_DATA])
-			continue;
-
-		const char *interface = (tb[IFACE_ATTR_INTERFACE]) ?
-				blobmsg_get_string(tb[IFACE_ATTR_INTERFACE]) : "";
-
+	for (size_t i = 0; i < dump_iface_cnt; i++) {
+		struct ubus_iface *ui = &dump_ifaces[i];
+		const char *interface = ui->name;
+		void *data = ui->data ? blobmsg_data(ui->data) : NULL;
+		size_t len = ui->data ? blobmsg_data_len(ui->data) : 0;
 		bool matched = false;
 		struct interface *c, *tmp;
+
+		if (!ui->has_data)
+			continue;
+
 		avl_for_each_element_safe(&interfaces, c, avl, tmp) {
 			char *f = c->upstream_len ? memmem(c->upstream, c->upstream_len,
 							   interface, strlen(interface) + 1) : NULL;
@@ -651,13 +718,11 @@ void ubus_apply_network(void)
 				continue;
 
 			if (!c->ignore)
-				config_parse_interface(blobmsg_data(tb[IFACE_ATTR_DATA]),
-						blobmsg_data_len(tb[IFACE_ATTR_DATA]), c->name, false);
+				config_parse_interface(data, len, c->name, false);
 		}
 
 		if (!matched)
-			config_parse_interface(blobmsg_data(tb[IFACE_ATTR_DATA]),
-					blobmsg_data_len(tb[IFACE_ATTR_DATA]), interface, false);
+			config_parse_interface(data, len, interface, false);
 	}
 }
 
@@ -888,22 +953,9 @@ static void handle_connection_lost(_o_unused struct ubus_context *ctx)
 
 const char* ubus_get_ifname(const char *name)
 {
-	struct blob_attr *c;
-	unsigned rem;
-
-	if (!dump)
-		return NULL;
-
-	blobmsg_for_each_attr(c, dump, rem) {
-		struct blob_attr *tb[IFACE_ATTR_MAX];
-		blobmsg_parse(iface_attrs, IFACE_ATTR_MAX, tb, blobmsg_data(c), blobmsg_data_len(c));
-
-		if (!tb[IFACE_ATTR_INTERFACE] || strcmp(name,
-				blobmsg_get_string(tb[IFACE_ATTR_INTERFACE])))
-			continue;
-
-		if (tb[IFACE_ATTR_IFNAME])
-			return blobmsg_get_string(tb[IFACE_ATTR_IFNAME]);
+	for (size_t i = 0; i < dump_iface_cnt; i++) {
+		if (!strcmp(name, dump_ifaces[i].name))
+			return dump_ifaces[i].ifname;
 	}
 
 	return NULL;
@@ -912,33 +964,14 @@ const char* ubus_get_ifname(const char *name)
 
 bool ubus_has_prefix(const char *name, const char *ifname)
 {
-	struct blob_attr *c, *cur;
-	unsigned rem;
-
-	if (!dump)
-		return false;
-
-	blobmsg_for_each_attr(c, dump, rem) {
-		struct blob_attr *tb[IFACE_ATTR_MAX];
-		blobmsg_parse(iface_attrs, IFACE_ATTR_MAX, tb, blobmsg_data(c), blobmsg_data_len(c));
-
-		if (!tb[IFACE_ATTR_INTERFACE] || !tb[IFACE_ATTR_IFNAME])
+	for (size_t i = 0; i < dump_iface_cnt; i++) {
+		if (!dump_ifaces[i].ifname)
 			continue;
 
-		if (strcmp(name, blobmsg_get_string(tb[IFACE_ATTR_INTERFACE])) ||
-				strcmp(ifname, blobmsg_get_string(tb[IFACE_ATTR_IFNAME])))
-			continue;
-
-		if ((cur = tb[IFACE_ATTR_PREFIX])) {
-			if (blobmsg_type(cur) != BLOBMSG_TYPE_ARRAY || !blobmsg_check_attr(cur, false))
-				continue;
-
-			struct blob_attr *d;
-			unsigned drem;
-			blobmsg_for_each_attr(d, cur, drem) {
-				return true;
-			}
-		}
+		if (!strcmp(name, dump_ifaces[i].name) &&
+		    !strcmp(ifname, dump_ifaces[i].ifname) &&
+		    dump_ifaces[i].has_prefix)
+			return true;
 	}
 
 	return false;

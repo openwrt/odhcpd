@@ -322,6 +322,10 @@ static ssize_t dhcpv6_4o6_send_reply(struct iovec *iov, size_t iov_len,
 	}
 
 	for (size_t i = 0, off = 0; i < iov_len; i++) {
+		/* Skip empty iovecs, their base may be NULL */
+		if (!iov[i].iov_len)
+			continue;
+
 		memcpy(reply->msg + off, iov[i].iov_base, iov[i].iov_len);
 		off += iov[i].iov_len;
 	}

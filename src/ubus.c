@@ -575,16 +575,26 @@ static const struct blobmsg_policy iface_attrs[IFACE_ATTR_MAX] = {
 	[IFACE_ATTR_ADDRESS] = { .name = "ipv6-address", .type = BLOBMSG_TYPE_ARRAY },
 };
 
-static void free_dump_ifaces(void)
+#define NETIFD_DUMP_RETRY_MS 10000
+
+static void netifd_dump_retry_cb(struct uloop_timeout *t);
+static struct uloop_timeout netifd_dump_retry = { .cb = netifd_dump_retry_cb };
+
+static void netifd_dump_retry_later(const char *what, int ret)
 {
-	for (size_t i = 0; i < dump_iface_cnt; i++) {
-		free(dump_ifaces[i].name);
-		free(dump_ifaces[i].ifname);
-		free(dump_ifaces[i].data);
+	error("Failed to %s the netifd interface dump (%s), retrying in %d s",
+	      what, ubus_strerror(ret), NETIFD_DUMP_RETRY_MS / 1000);
+	uloop_timeout_set(&netifd_dump_retry, NETIFD_DUMP_RETRY_MS);
+}
+
+static void free_ifaces(struct ubus_iface *ifaces, size_t cnt)
+{
+	for (size_t i = 0; i < cnt; i++) {
+		free(ifaces[i].name);
+		free(ifaces[i].ifname);
+		free(ifaces[i].data);
 	}
-	free(dump_ifaces);
-	dump_ifaces = NULL;
-	dump_iface_cnt = 0;
+	free(ifaces);
 }
 
 static bool attr_has_prefix(struct blob_attr *cur)
@@ -604,68 +614,101 @@ static bool attr_has_prefix(struct blob_attr *cur)
 static void handle_dump(_o_unused struct ubus_request *req, _o_unused int type, struct blob_attr *msg)
 {
 	struct blob_attr *tb[DUMP_ATTR_MAX];
+	struct ubus_iface *ifaces = NULL;
 	struct blob_attr *a;
+	size_t cnt = 0, n = 0;
 	unsigned rem;
-	size_t cnt = 0;
 
 	blobmsg_parse(dump_attrs, DUMP_ATTR_MAX, tb, blob_data(msg), blob_len(msg));
 
 	if (!tb[DUMP_ATTR_INTERFACE])
 		return;
 
-	free_dump_ifaces();
-
 	blobmsg_for_each_attr(a, tb[DUMP_ATTR_INTERFACE], rem)
 		cnt++;
 
 	if (cnt) {
-		dump_ifaces = calloc(cnt, sizeof(*dump_ifaces));
-		if (!dump_ifaces)
-			return;
+		ifaces = calloc(cnt, sizeof(*ifaces));
+		if (!ifaces)
+			goto retry;
 	}
 
 	blobmsg_for_each_attr(a, tb[DUMP_ATTR_INTERFACE], rem) {
 		struct blob_attr *itb[IFACE_ATTR_MAX];
-		struct ubus_iface *ui;
+		struct ubus_iface *ui = &ifaces[n];
 
 		blobmsg_parse(iface_attrs, IFACE_ATTR_MAX, itb, blobmsg_data(a), blobmsg_data_len(a));
 		if (!itb[IFACE_ATTR_INTERFACE])
 			continue;
 
-		ui = &dump_ifaces[dump_iface_cnt];
 		ui->name = strdup(blobmsg_get_string(itb[IFACE_ATTR_INTERFACE]));
 		if (!ui->name)
-			continue;
+			goto oom;
 
-		if (itb[IFACE_ATTR_IFNAME])
+		if (itb[IFACE_ATTR_IFNAME]) {
 			ui->ifname = strdup(blobmsg_get_string(itb[IFACE_ATTR_IFNAME]));
+			if (!ui->ifname)
+				goto oom;
+		}
 
 		if (itb[IFACE_ATTR_DATA]) {
 			ui->has_data = true;
-			if (blobmsg_data_len(itb[IFACE_ATTR_DATA]) > 0)
+			if (blobmsg_data_len(itb[IFACE_ATTR_DATA]) > 0) {
 				ui->data = blob_memdup(itb[IFACE_ATTR_DATA]);
+				if (!ui->data)
+					goto oom;
+			}
 		}
 
 		ui->has_prefix = attr_has_prefix(itb[IFACE_ATTR_PREFIX]);
-		dump_iface_cnt++;
+		n++;
 	}
 
+	free_ifaces(dump_ifaces, dump_iface_cnt);
+	dump_ifaces = ifaces;
+	dump_iface_cnt = n;
+	uloop_timeout_cancel(&netifd_dump_retry);
+
 	odhcpd_reload();
+	return;
+
+oom:
+	/* Unused entries are zeroed */
+	free_ifaces(ifaces, cnt);
+retry:
+	netifd_dump_retry_later("store", UBUS_STATUS_NO_MEMORY);
 }
 
+static void handle_dump_complete(_o_unused struct ubus_request *req, int ret)
+{
+	if (ret != UBUS_STATUS_OK)
+		netifd_dump_retry_later("get", ret);
+}
 
 static void update_netifd(bool subscribe)
 {
+	int ret;
+
 	if (subscribe)
 		ubus_subscribe(ubus, &netifd, objid);
 
 	ubus_abort_request(ubus, &req_dump);
 	blob_buf_init(&b, 0);
 
-	if (!ubus_invoke_async(ubus, objid, "dump", b.head, &req_dump)) {
-		req_dump.data_cb = handle_dump;
-		ubus_complete_request_async(ubus, &req_dump);
+	ret = ubus_invoke_async(ubus, objid, "dump", b.head, &req_dump);
+	if (ret) {
+		netifd_dump_retry_later("request", ret);
+		return;
 	}
+
+	req_dump.data_cb = handle_dump;
+	req_dump.complete_cb = handle_dump_complete;
+	ubus_complete_request_async(ubus, &req_dump);
+}
+
+static void netifd_dump_retry_cb(_o_unused struct uloop_timeout *t)
+{
+	update_netifd(false);
 }
 
 

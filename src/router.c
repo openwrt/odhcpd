@@ -40,40 +40,22 @@ static void router_netevent_cb(unsigned long event, struct netevent_handler_info
 
 static struct netevent_handler router_netevent_handler = { .cb = router_netevent_cb, };
 
-static FILE *fp_route = NULL;
-
 
 #define TIME_LEFT(t1, now) ((t1) != UINT32_MAX ? (t1) - (now) : UINT32_MAX)
-
-/* Shutdown helper: close fp_route if open. Safe to call multiple times. */
-static void router_shutdown(void)
-{
-	if (fp_route) {
-		fclose(fp_route);
-		fp_route = NULL;
-	}
-}
 
 int router_init(void)
 {
 	int ret = 0;
 
-	if (!(fp_route = fopen("/proc/net/ipv6_route", "r"))) {
-		error("fopen(/proc/net/ipv6_route): %m");
-		ret = -1;
-		goto out;
+	if (access("/proc/net/ipv6_route", R_OK) < 0) {
+		error("access(/proc/net/ipv6_route): %m");
+		return -1;
 	}
 
 	if (netlink_add_netevent_handler(&router_netevent_handler) < 0) {
 		error("Failed to add netevent handler");
 		ret = -1;
 	}
-
-	atexit(router_shutdown);
-
-out:
-	if (ret < 0)
-		router_shutdown();
 
 	return ret;
 }
@@ -84,11 +66,6 @@ int router_setup_interface(struct interface *iface, bool enable)
 	int ret = 0;
 
 	enable = enable && (iface->ra != MODE_DISABLED);
-
-	if (!fp_route) {
-		ret = -1;
-		goto out;
-	}
 
 
 	if (!enable && iface->router_event.uloop.fd >= 0) {
@@ -318,8 +295,13 @@ static bool parse_routes(struct odhcpd_ipaddr *n, ssize_t len)
 	};
 	bool found_default = false;
 	char line[512], ifname[16];
+	FILE *fp_route;
 
-	rewind(fp_route);
+	fp_route = fopen("/proc/net/ipv6_route", "r");
+	if (!fp_route) {
+		error("fopen(/proc/net/ipv6_route): %m");
+		return false;
+	}
 
 	while (fgets(line, sizeof(line), fp_route)) {
 		uint32_t rflags;
@@ -344,6 +326,8 @@ static bool parse_routes(struct odhcpd_ipaddr *n, ssize_t len)
 			}
 		}
 	}
+
+	fclose(fp_route);
 
 	return found_default;
 }

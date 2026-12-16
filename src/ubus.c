@@ -104,6 +104,7 @@ static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_
 
 	blobmsg_close_table(&b, iface_tbl);
 	ubus_send_reply(ctx, req, b.head);
+	blob_buf_free(&b);
 
 	return 0;
 }
@@ -271,6 +272,7 @@ static int handle_dhcpv6_leases(_o_unused struct ubus_context *ctx, _o_unused st
 
 	blobmsg_close_table(&b, iface_tbl);
 	ubus_send_reply(ctx, req, b.head);
+	blob_buf_free(&b);
 
 	return 0;
 }
@@ -329,6 +331,7 @@ static int handle_ra_pio(_o_unused struct ubus_context *ctx, _o_unused struct ub
 	blobmsg_close_table(&b, iface_tbl);
 
 	ubus_send_reply(ctx, req, b.head);
+	blob_buf_free(&b);
 
 	return 0;
 }

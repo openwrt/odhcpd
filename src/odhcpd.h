@@ -430,7 +430,8 @@ struct interface {
 	// NDP runtime data
 	struct odhcpd_event ndp_event;
 	int ndp_ping_fd;
-	int ndp_sock_ifindex;			// ifindex the NDP sockets were set up for
+	int ndp_sock_ifindex;			// ifindex and master role the NDP sockets were set up for
+	bool ndp_sock_master;
 
 	// IPv4 runtime data
 	struct odhcpd_ipaddr *oaddrs4;		// IPv4 addresses assigned to this interface

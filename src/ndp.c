@@ -88,6 +88,9 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 
 	/* Filter ICMPv6 messages of type neighbor solicitation */
 	static const struct sock_filter bpf[] = {
+		/* ETH_P_ALL is needed for locally generated NS on the master interface. */
+		BPF_STMT(BPF_LD | BPF_H | BPF_ABS, SKF_AD_OFF + SKF_AD_PROTOCOL),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ETH_P_IPV6, 0, 5),
 		BPF_STMT(BPF_LD | BPF_B | BPF_ABS, offsetof(struct ip6_hdr, ip6_nxt)),
 		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, IPPROTO_ICMPV6, 0, 3),
 		BPF_STMT(BPF_LD | BPF_B | BPF_ABS, sizeof(struct ip6_hdr) +
@@ -108,11 +111,12 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 	enable = enable && (iface->ndp == MODE_RELAY);
 
 	/*
-	 * Keep the existing sockets if they were set up for the same ifindex.
+	 * Keep the existing sockets if the ifindex and master role are unchanged.
 	 * Re-creating them would drop the packets still queued in the old ones.
 	 */
 	keep = enable && iface->ndp_event.uloop.fd >= 0 && iface->ndp_ping_fd >= 0 &&
-	       iface->ndp_sock_ifindex == iface->ifindex;
+	       iface->ndp_sock_ifindex == iface->ifindex &&
+	       iface->ndp_sock_master == iface->master;
 
 	snprintf(procbuf, sizeof(procbuf), "/proc/sys/net/ipv6/conf/%s/proxy_ndp", iface->ifname);
 	procfd = open(procbuf, O_WRONLY);
@@ -147,6 +151,7 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		struct sockaddr_ll ll;
 		struct packet_mreq mreq;
 		struct icmp6_filter filt;
+		uint16_t protocol = htons(iface->master ? ETH_P_ALL : ETH_P_IPV6);
 		int val = 2;
 
 		if (write(procfd, "1\n", 2) < 0) {}
@@ -199,7 +204,7 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		}
 
 
-		iface->ndp_event.uloop.fd = socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, htons(ETH_P_IPV6));
+		iface->ndp_event.uloop.fd = socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, protocol);
 		if (iface->ndp_event.uloop.fd < 0) {
 			error("socket(AF_PACKET): %m");
 			ret = -1;
@@ -207,7 +212,9 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		}
 
 #ifdef PACKET_RECV_TYPE
-		int pktt = 1 << PACKET_MULTICAST;
+		int pktt = (1 << PACKET_HOST) | (1 << PACKET_MULTICAST);
+		if (iface->master)
+			pktt |= 1 << PACKET_OUTGOING;
 		if (setsockopt(iface->ndp_event.uloop.fd, SOL_PACKET, PACKET_RECV_TYPE,
 				&pktt, sizeof(pktt)) < 0) {
 			error("setsockopt(PACKET_RECV_TYPE): %m");
@@ -245,7 +252,7 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		memset(&ll, 0, sizeof(ll));
 		ll.sll_family = AF_PACKET;
 		ll.sll_ifindex = iface->ifindex;
-		ll.sll_protocol = htons(ETH_P_IPV6);
+		ll.sll_protocol = protocol;
 
 		if (bind(iface->ndp_event.uloop.fd, (struct sockaddr*)&ll, sizeof(ll)) < 0) {
 			error("bind(): %m");
@@ -268,6 +275,7 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		iface->ndp_event.handle_dgram = handle_solicit;
 		odhcpd_register(&iface->ndp_event);
 		iface->ndp_sock_ifindex = iface->ifindex;
+		iface->ndp_sock_master = iface->master;
 
 		/* If we already were enabled dump is unnecessary, if not do dump */
 		if (!dump_neigh)

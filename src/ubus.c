@@ -37,6 +37,27 @@ static void *blobmsg_open_iface(struct interface *iface)
 	return t;
 }
 
+static void blobmsg_add_hex(const char *name, const uint8_t *data, size_t len)
+{
+	char *buf = blobmsg_alloc_string_buffer(&b, name, len * 2 + 1);
+
+	if (!buf)
+		return;
+	odhcpd_hexlify(buf, data, len);
+	blobmsg_add_string_buffer(&b);
+}
+
+static void blobmsg_add_addr(const char *name, int af, const void *addr)
+{
+	size_t slen = af == AF_INET6 ? INET6_ADDRSTRLEN : INET_ADDRSTRLEN;
+	char *buf = blobmsg_alloc_string_buffer(&b, name, slen);
+
+	if (!buf)
+		return;
+	inet_ntop(af, addr, buf, slen);
+	blobmsg_add_string_buffer(&b);
+}
+
 #ifdef DHCPV4_SUPPORT
 static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_object *obj,
 		struct ubus_request_data *req, _o_unused const char *method,
@@ -62,15 +83,11 @@ static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_
 				continue;
 
 			void *m, *l = blobmsg_open_table(&b, NULL);
-			char *buf = blobmsg_alloc_string_buffer(&b, "mac", sizeof(c->hwaddr) * 2 + 1);
 
-			odhcpd_hexlify(buf, c->hwaddr, sizeof(c->hwaddr));
-			blobmsg_add_string_buffer(&b);
+			blobmsg_add_hex("mac", c->hwaddr, sizeof(c->hwaddr));
 
 			if (c->duid_len > 0) {
-				buf = blobmsg_alloc_string_buffer(&b, "duid", DUID_HEXSTRLEN + 1);
-				odhcpd_hexlify(buf, c->duid, c->duid_len);
-				blobmsg_add_string_buffer(&b);
+				blobmsg_add_hex("duid", c->duid, c->duid_len);
 				blobmsg_add_u32(&b, "iaid", c->iaid);
 			}
 
@@ -97,9 +114,7 @@ static int handle_dhcpv4_leases(struct ubus_context *ctx, _o_unused struct ubus_
 			if (c->lease_cfg && c->lease_cfg->uci_section)
 				blobmsg_add_string(&b, "uci-section", c->lease_cfg->uci_section);
 
-			buf = blobmsg_alloc_string_buffer(&b, "address", INET_ADDRSTRLEN);
-			inet_ntop(AF_INET, &c->ipv4, buf, INET_ADDRSTRLEN);
-			blobmsg_add_string_buffer(&b);
+			blobmsg_add_addr("address", AF_INET, &c->ipv4);
 
 			blobmsg_add_u32(&b, "valid", INFINITE_VALID(c->valid_until) ?
 						(uint32_t)-1 : (uint32_t)(c->valid_until - now));
@@ -123,10 +138,8 @@ static void dhcpv6_blobmsg_ia_addr(_o_unused struct dhcpv6_lease *lease, struct 
 				   uint32_t pref_lt, uint32_t valid_lt, _o_unused void *arg)
 {
 	void *a	= blobmsg_open_table(&b, NULL);
-	char *buf = blobmsg_alloc_string_buffer(&b, "address", INET6_ADDRSTRLEN);
 
-	inet_ntop(AF_INET6, addr, buf, INET6_ADDRSTRLEN);
-	blobmsg_add_string_buffer(&b);
+	blobmsg_add_addr("address", AF_INET6, addr);
 	blobmsg_add_u32(&b, "preferred-lifetime",
 			pref_lt == UINT32_MAX ? (uint32_t)-1 : pref_lt);
 	blobmsg_add_u32(&b, "valid-lifetime",
@@ -157,7 +170,6 @@ static void dhcpv6_blobmsg_regs(struct interface *iface, time_t now)
 		uint32_t valid = 0;
 		bool any = false;
 		void *l, *m;
-		char *buf;
 
 		list_for_each_entry(a, &rec->addr6_recs, duid_rec_list)
 			if (INFINITE_VALID(a->valid_until) || a->valid_until > now)
@@ -167,9 +179,7 @@ static void dhcpv6_blobmsg_regs(struct interface *iface, time_t now)
 			continue;
 
 		l = blobmsg_open_table(&b, NULL);
-		buf = blobmsg_alloc_string_buffer(&b, "duid", DUID_HEXSTRLEN + 1);
-		odhcpd_hexlify(buf, rec->duid, rec->duid_len);
-		blobmsg_add_string_buffer(&b);
+		blobmsg_add_hex("duid", rec->duid, rec->duid_len);
 		blobmsg_add_string(&b, "hostname", dhcpv6_reg_hostname(rec, namebuf, now));
 
 		m = blobmsg_open_array(&b, "flags");
@@ -191,9 +201,7 @@ static void dhcpv6_blobmsg_regs(struct interface *iface, time_t now)
 				valid = lt;
 
 			t = blobmsg_open_table(&b, NULL);
-			buf = blobmsg_alloc_string_buffer(&b, "address", INET6_ADDRSTRLEN);
-			inet_ntop(AF_INET6, &a->addr6, buf, INET6_ADDRSTRLEN);
-			blobmsg_add_string_buffer(&b);
+			blobmsg_add_addr("address", AF_INET6, &a->addr6);
 			blobmsg_add_u32(&b, "preferred-lifetime", reg_lifetime(a->preferred_until, now));
 			blobmsg_add_u32(&b, "valid-lifetime", lt);
 			blobmsg_close_table(&b, t);
@@ -233,10 +241,8 @@ static int handle_dhcpv6_leases(_o_unused struct ubus_context *ctx, _o_unused st
 				continue;
 
 			void *m, *l = blobmsg_open_table(&b, NULL);
-			char *buf = blobmsg_alloc_string_buffer(&b, "duid", DUID_HEXSTRLEN + 1);
 
-			odhcpd_hexlify(buf, a->duid, a->duid_len);
-			blobmsg_add_string_buffer(&b);
+			blobmsg_add_hex("duid", a->duid, a->duid_len);
 
 			blobmsg_add_u32(&b, "iaid", ntohl(a->iaid));
 			blobmsg_add_string(&b, "hostname", (a->hostname) ? a->hostname : "");
@@ -290,7 +296,6 @@ static int handle_ra_pio(_o_unused struct ubus_context *ctx, _o_unused struct ub
 		_o_unused struct ubus_request_data *req, _o_unused const char *method,
 		_o_unused struct blob_attr *msg)
 {
-	char ipv6_str[INET6_ADDRSTRLEN];
 	time_t now = odhcpd_time();
 	struct interface *iface;
 	void *iface_tbl;
@@ -322,11 +327,9 @@ static int handle_ra_pio(_o_unused struct ubus_context *ctx, _o_unused struct ub
 			pio_lt = ra_pio_lifetime(cur_pio, now);
 			pio_stale = ra_pio_stale(cur_pio);
 
-			inet_ntop(AF_INET6, &cur_pio->prefix, ipv6_str, sizeof(ipv6_str));
-
 			if (pio_lt)
 				blobmsg_add_u32(&b, "lifetime", pio_lt);
-			blobmsg_add_string(&b, "prefix", ipv6_str);
+			blobmsg_add_addr("prefix", AF_INET6, &cur_pio->prefix);
 			blobmsg_add_u16(&b, "length", cur_pio->length);
 			blobmsg_add_u8(&b, "stale", pio_stale);
 
@@ -789,22 +792,18 @@ bool ubus_dhcp_subscribed(void)
 
 void ubus_bcast_dhcpv4_event(const char *type, const struct dhcpv4_lease *lease)
 {
-	char ipv4_str[INET_ADDRSTRLEN];
-
 	if (!ubus_dhcp_subscribed())
 		return;
 
 	blob_buf_init(&b, 0);
 	blobmsg_add_string(&b, "interface", lease->iface->name);
 	blobmsg_add_string(&b, "device", lease->iface->ifname);
-	blobmsg_add_string(&b, "ipv4", inet_ntop(AF_INET, &lease->ipv4, ipv4_str, sizeof(ipv4_str)));
+	blobmsg_add_addr("ipv4", AF_INET, &lease->ipv4);
 	blobmsg_add_string(&b, "mac", odhcpd_print_mac(lease->hwaddr, sizeof(lease->hwaddr)));
 	if (lease->hostname)
 		blobmsg_add_string(&b, "hostname", lease->hostname);
 	if (lease->duid_len > 0) {
-		char *buf = blobmsg_alloc_string_buffer(&b, "duid", DUID_HEXSTRLEN + 1);
-		odhcpd_hexlify(buf, lease->duid, lease->duid_len);
-		blobmsg_add_string_buffer(&b);
+		blobmsg_add_hex("duid", lease->duid, lease->duid_len);
 		blobmsg_add_u32(&b, "iaid", lease->iaid);
 	}
 
@@ -816,10 +815,8 @@ static void dhcpv6_event_addr(_o_unused struct dhcpv6_lease *lease, struct in6_a
 			      _o_unused uint32_t valid_lt, _o_unused void *arg)
 {
 	void *e = blobmsg_open_table(&b, NULL);
-	char *buf = blobmsg_alloc_string_buffer(&b, "address", INET6_ADDRSTRLEN);
 
-	inet_ntop(AF_INET6, addr, buf, INET6_ADDRSTRLEN);
-	blobmsg_add_string_buffer(&b);
+	blobmsg_add_addr("address", AF_INET6, addr);
 
 	if (prefix_len != 128)
 		blobmsg_add_u32(&b, "prefix-length", prefix_len);
@@ -886,7 +883,6 @@ void ubus_bcast_dhcpv6_event(struct interface *iface, const uint8_t *duid, size_
 	const char *hostname = NULL;
 	struct dhcpv6_lease *a;
 	time_t now = odhcpd_time();
-	char *buf;
 
 	if (!ubus_dhcp_subscribed() || notify == DHCPV6_NOTIFY_NONE)
 		return;
@@ -907,9 +903,7 @@ void ubus_bcast_dhcpv6_event(struct interface *iface, const uint8_t *duid, size_
 	blobmsg_add_string(&b, "interface", iface->name);
 	blobmsg_add_string(&b, "device", iface->ifname);
 
-	buf = blobmsg_alloc_string_buffer(&b, "duid", DUID_HEXSTRLEN + 1);
-	odhcpd_hexlify(buf, duid, duid_len);
-	blobmsg_add_string_buffer(&b);
+	blobmsg_add_hex("duid", duid, duid_len);
 
 	if (hostname)
 		blobmsg_add_string(&b, "hostname", hostname);

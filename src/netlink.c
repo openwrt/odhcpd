@@ -684,41 +684,35 @@ static int prefix6_cmp(const void *va, const void *vb)
 }
 
 
-/* Detect all IPv[46]-addresses currently assigned to the given interface */
-ssize_t netlink_get_interface_addrs(int ifindex, bool v6, struct odhcpd_ipaddr **oaddrs)
+static ssize_t netlink_dump_addrs(int ifindex, int af, struct odhcpd_ipaddr **oaddrs,
+				  nl_recvmsg_msg_cb_t valid_cb)
 {
 	struct nl_msg *msg;
 	struct ifaddrmsg ifa = {
-		.ifa_family = v6? AF_INET6: AF_INET,
-		.ifa_prefixlen = 0,
-		.ifa_flags = 0,
-		.ifa_scope = 0,
+		.ifa_family = af,
 		.ifa_index = ifindex,
 	};
 	struct nl_cb *cb = nl_cb_alloc(NL_CB_DEFAULT);
 	struct addr_info ctxt = {
 		.ifindex = ifindex,
-		.af = v6? AF_INET6: AF_INET,
+		.af = af,
 		.oaddrs = oaddrs,
 		.ret = 0,
 		.pending = true,
 	};
 
-	if (!cb) {
-		ctxt.ret = -1;
-		goto out;
-	}
+	if (!cb)
+		return -1;
 
 	msg = nlmsg_alloc_simple(RTM_GETADDR, NLM_F_REQUEST | NLM_F_DUMP);
-
 	if (!msg) {
-		ctxt.ret = - 1;
+		ctxt.ret = -1;
 		goto out;
 	}
 
 	nlmsg_append(msg, &ifa, sizeof(ifa), 0);
 
-	nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, cb_addr_valid, &ctxt);
+	nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, valid_cb, &ctxt);
 	nl_cb_set(cb, NL_CB_FINISH, NL_CB_CUSTOM, cb_addr_finish, &ctxt);
 	nl_cb_err(cb, NL_CB_CUSTOM, cb_addr_error, &ctxt);
 
@@ -730,15 +724,29 @@ ssize_t netlink_get_interface_addrs(int ifindex, bool v6, struct odhcpd_ipaddr *
 	while (ctxt.pending)
 		nl_recvmsgs(rtnl_socket, cb);
 
-	if (ctxt.ret <= 0)
-		goto free;
+free:
+	nlmsg_free(msg);
+out:
+	nl_cb_put(cb);
+
+	return ctxt.ret;
+}
+
+/* Detect all IPv[46]-addresses currently assigned to the given interface */
+ssize_t netlink_get_interface_addrs(int ifindex, bool v6, struct odhcpd_ipaddr **oaddrs)
+{
+	ssize_t ret = netlink_dump_addrs(ifindex, v6 ? AF_INET6 : AF_INET,
+					 oaddrs, cb_addr_valid);
+
+	if (ret <= 0)
+		return ret;
 
 	time_t now = odhcpd_time();
 	struct odhcpd_ipaddr *oaddr = *oaddrs;
 
-	qsort(oaddr, ctxt.ret, sizeof(*oaddr), v6 ? prefix6_cmp : prefix_cmp);
+	qsort(oaddr, ret, sizeof(*oaddr), v6 ? prefix6_cmp : prefix_cmp);
 
-	for (ssize_t i = 0; i < ctxt.ret; ++i) {
+	for (ssize_t i = 0; i < ret; ++i) {
 		if (oaddr[i].preferred_lt < UINT32_MAX - now)
 			oaddr[i].preferred_lt += now;
 
@@ -746,12 +754,7 @@ ssize_t netlink_get_interface_addrs(int ifindex, bool v6, struct odhcpd_ipaddr *
 			oaddr[i].valid_lt += now;
 	}
 
-free:
-	nlmsg_free(msg);
-out:
-	nl_cb_put(cb);
-
-	return ctxt.ret;
+	return ret;
 }
 
 
@@ -809,83 +812,10 @@ static int cb_linklocal_valid(struct nl_msg *msg, void *arg)
 }
 
 
-static int cb_linklocal_finish(_o_unused struct nl_msg *msg, void *arg)
-{
-	struct addr_info *ctxt = (struct addr_info *)arg;
-
-	ctxt->pending = false;
-
-	return NL_STOP;
-}
-
-
-static int cb_linklocal_error(_o_unused struct sockaddr_nl *nla, struct nlmsgerr *err,
-		void *arg)
-{
-	struct addr_info *ctxt = (struct addr_info *)arg;
-
-	ctxt->pending = false;
-	ctxt->ret = err->error;
-
-	return NL_STOP;
-}
-
-
 /* Detect link-local IPv6-addresses currently assigned to the given interface */
 ssize_t netlink_get_interface_linklocal(int ifindex, struct odhcpd_ipaddr **oaddrs)
 {
-	struct nl_msg *msg;
-	struct ifaddrmsg ifa = {
-		.ifa_family = AF_INET6,
-		.ifa_prefixlen = 0,
-		.ifa_flags = 0,
-		.ifa_scope = 0,
-		.ifa_index = ifindex,
-	};
-	struct nl_cb *cb = nl_cb_alloc(NL_CB_DEFAULT);
-	struct addr_info ctxt = {
-		.ifindex = ifindex,
-		.af = AF_INET6,
-		.oaddrs = oaddrs,
-		.ret = 0,
-		.pending = true,
-	};
-
-	if (!cb) {
-		ctxt.ret = -1;
-		goto out;
-	}
-
-	msg = nlmsg_alloc_simple(RTM_GETADDR, NLM_F_REQUEST | NLM_F_DUMP);
-
-	if (!msg) {
-		ctxt.ret = - 1;
-		goto out;
-	}
-
-	nlmsg_append(msg, &ifa, sizeof(ifa), 0);
-
-	nl_cb_set(cb, NL_CB_VALID, NL_CB_CUSTOM, cb_linklocal_valid, &ctxt);
-	nl_cb_set(cb, NL_CB_FINISH, NL_CB_CUSTOM, cb_linklocal_finish, &ctxt);
-	nl_cb_err(cb, NL_CB_CUSTOM, cb_linklocal_error, &ctxt);
-
-	ctxt.ret = nl_send_auto_complete(rtnl_socket, msg);
-	if (ctxt.ret < 0)
-		goto free;
-
-	ctxt.ret = 0;
-	while (ctxt.pending)
-		nl_recvmsgs(rtnl_socket, cb);
-
-	if (ctxt.ret <= 0)
-		goto free;
-
-free:
-	nlmsg_free(msg);
-out:
-	nl_cb_put(cb);
-
-	return ctxt.ret;
+	return netlink_dump_addrs(ifindex, AF_INET6, oaddrs, cb_linklocal_valid);
 }
 
 bool netlink_has_linklocal(int ifindex)

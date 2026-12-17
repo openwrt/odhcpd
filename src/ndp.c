@@ -411,6 +411,41 @@ static void send_na(struct in6_addr *to_addr,
 	odhcpd_try_send_with_src(iface->ndp_ping_fd, &dest, &iov, 1, iface);
 }
 
+/* AF_PACKET bypasses the kernel's ICMPv6 validation. Validate every
+ * unicast NS before sending a manual proxy advertisement. */
+static bool valid_unicast_ns(const struct ip6_hdr *ip6, size_t len)
+{
+	const uint8_t *p = (const uint8_t *)(ip6 + 1);
+	size_t plen = ntohs(ip6->ip6_plen);
+	uint32_t sum = plen + IPPROTO_ICMPV6;
+	const uint8_t *addresses = (const uint8_t *)&ip6->ip6_src;
+
+	if (plen < sizeof(struct nd_neighbor_solicit) ||
+			plen > len - sizeof(*ip6) ||
+			!IN6_ARE_ADDR_EQUAL(&ip6->ip6_dst,
+				&((const struct nd_neighbor_solicit *)p)->nd_ns_target))
+		return false;
+
+	for (size_t i = 0; i < 32; i += 2)
+		sum += ((uint32_t)addresses[i] << 8) | addresses[i + 1];
+	for (size_t i = 0; i + 1 < plen; i += 2)
+		sum += ((uint32_t)p[i] << 8) | p[i + 1];
+	if (plen & 1)
+		sum += (uint32_t)p[plen - 1] << 8;
+	while (sum >> 16)
+		sum = (sum & 0xffff) + (sum >> 16);
+	if (sum != 0xffff)
+		return false;
+
+	for (size_t i = sizeof(struct nd_neighbor_solicit); i < plen;) {
+		if (plen - i < 2 || !p[i + 1] ||
+				(size_t)p[i + 1] * 8 > plen - i)
+			return false;
+		i += (size_t)p[i + 1] * 8;
+	}
+	return true;
+}
+
 /* Handle solicitations */
 static void handle_solicit(void *addr, void *data, size_t len,
 		struct interface *iface, _o_unused void *dest)
@@ -465,10 +500,13 @@ static void handle_solicit(void *addr, void *data, size_t len,
 			ping6(&req->nd_ns_target, c);
 	}
 
-	/* Catch global-addressed NS and answer them manually.
+	/* Catch unicast NS addressed to a proxied target. RFC 4861 permits
+	 * a unicast source address, including an on-link global address.
 	 * The kernel won't answer these and cannot route them either. */
-	if (!IN6_IS_ADDR_MULTICAST(&ip6->ip6_dst) &&
-			IN6_IS_ADDR_LINKLOCAL(&ip6->ip6_src) && !is_self_sent) {
+	if (!IN6_IS_ADDR_MULTICAST(&ip6->ip6_dst) && !is_self_sent &&
+			!ns_is_dad && !IN6_IS_ADDR_MULTICAST(&ip6->ip6_src) &&
+			!IN6_IS_ADDR_LOOPBACK(&ip6->ip6_src) &&
+			valid_unicast_ns(ip6, len)) {
 		bool is_proxy_neigh = netlink_get_interface_proxy_neigh(iface->ifindex,
 				&req->nd_ns_target) == 1;
 

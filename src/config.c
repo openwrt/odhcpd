@@ -1132,13 +1132,67 @@ static int avl_ipv4_cmp(const void *k1, const void *k2, _o_unused void *ptr)
 	return memcmp(k1, k2, sizeof(struct in_addr));
 }
 
+static void parse_iface_leasetime(struct blob_attr *c, const struct interface *iface,
+				  const char *attr_name, uint32_t *dst)
+{
+	uint32_t time = parse_leasetime(c);
+
+	if (time > 0)
+		*dst = time;
+	else
+		error("Invalid %s value configured for interface '%s'", attr_name, iface->name);
+}
+
+static void parse_iface_mode(struct blob_attr *c, struct interface *iface,
+			     const char *attr_name, enum odhcpd_mode *dst)
+{
+	int mode = parse_mode(blobmsg_get_string(c));
+
+	if (mode >= 0) {
+		*dst = mode;
+		if (*dst != MODE_DISABLED)
+			iface->ignore = false;
+	} else {
+		error("Invalid %s mode configured for interface '%s'", attr_name, iface->name);
+	}
+}
+
+static bool append_elem(void **arr, size_t *cnt, const void *elem, size_t elem_sz)
+{
+	void *tmp = realloc(*arr, (*cnt + 1) * elem_sz);
+
+	if (!tmp)
+		return false;
+
+	memcpy((uint8_t *)tmp + (*cnt) * elem_sz, elem, elem_sz);
+	*arr = tmp;
+	(*cnt)++;
+	return true;
+}
+
+static void clamp_u32_warn(struct blob_attr *c, const struct interface *iface,
+			   const char *attr_name, uint32_t min_v, uint32_t max_v, uint32_t *dst)
+{
+	uint32_t orig = blobmsg_get_u32(c);
+	uint32_t val = orig;
+
+	if (val < min_v)
+		val = min_v;
+	else if (val > max_v)
+		val = max_v;
+
+	*dst = val;
+	if (orig != val)
+		warn("Clamped invalid %s value configured for interface '%s' to %d",
+		     attr_name, iface->name, val);
+}
+
 int config_parse_interface(void *data, size_t len, const char *name, bool overwrite)
 {
 	struct interface *iface;
 	struct blob_attr *tb[IFACE_ATTR_MAX], *c;
 	ssize_t oaddrs_cnt;
 	bool get_addrs = false;
-	int mode;
 	const char *ifname = NULL;
 
 	blobmsg_parse(iface_attrs, IFACE_ATTR_MAX, tb, data, len);
@@ -1226,35 +1280,17 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 	if ((c = tb[IFACE_ATTR_DYNAMICDHCP]))
 		iface->no_dynamic_dhcp = !blobmsg_get_bool(c);
 
-	if ((c = tb[IFACE_ATTR_LEASETIME])) {
-		uint32_t time = parse_leasetime(c);
+	if ((c = tb[IFACE_ATTR_LEASETIME]))
+		parse_iface_leasetime(c, iface, iface_attrs[IFACE_ATTR_LEASETIME].name,
+				      &iface->dhcp_leasetime);
 
-		if (time > 0)
-			iface->dhcp_leasetime = time;
-		else
-			error("Invalid %s value configured for interface '%s'",
-			      iface_attrs[IFACE_ATTR_LEASETIME].name, iface->name);
-	}
+	if ((c = tb[IFACE_ATTR_MAX_PREFERRED_LIFETIME]))
+		parse_iface_leasetime(c, iface, iface_attrs[IFACE_ATTR_MAX_PREFERRED_LIFETIME].name,
+				      &iface->max_preferred_lifetime);
 
-	if ((c = tb[IFACE_ATTR_MAX_PREFERRED_LIFETIME])) {
-		uint32_t time = parse_leasetime(c);
-
-		if (time > 0)
-			iface->max_preferred_lifetime = time;
-		else
-			error("Invalid %s value configured for interface '%s'",
-			      iface_attrs[IFACE_ATTR_MAX_PREFERRED_LIFETIME].name, iface->name);
-	}
-
-	if ((c = tb[IFACE_ATTR_MAX_VALID_LIFETIME])) {
-		uint32_t time = parse_leasetime(c);
-
-		if (time > 0)
-			iface->max_valid_lifetime = time;
-		else
-			error("Invalid %s value configured for interface '%s'",
-			      iface_attrs[IFACE_ATTR_MAX_VALID_LIFETIME].name, iface->name);
-	}
+	if ((c = tb[IFACE_ATTR_MAX_VALID_LIFETIME]))
+		parse_iface_leasetime(c, iface, iface_attrs[IFACE_ATTR_MAX_VALID_LIFETIME].name,
+				      &iface->max_valid_lifetime);
 
 	if ((c = tb[IFACE_ATTR_DHCPV4_POOL_START]))
 		iface->dhcpv4_pool_start = blobmsg_get_u32(c);
@@ -1295,70 +1331,42 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 		}
 	}
 
-	if ((c = tb[IFACE_ATTR_RA])) {
-		if ((mode = parse_mode(blobmsg_get_string(c))) >= 0) {
-			iface->ra = mode;
-
-			if (iface->ra != MODE_DISABLED)
-				iface->ignore = false;
-		} else
-			error("Invalid %s mode configured for interface '%s'",
-			      iface_attrs[IFACE_ATTR_RA].name, iface->name);
-	}
+	if ((c = tb[IFACE_ATTR_RA]))
+		parse_iface_mode(c, iface, iface_attrs[IFACE_ATTR_RA].name, &iface->ra);
 
 	if ((c = tb[IFACE_ATTR_DHCPV4])) {
-		/* There is no DHCPv4 relay (nor hybrid mode) */
-		mode = parse_mode(blobmsg_get_string(c));
-		if (mode == MODE_DISABLED || mode == MODE_SERVER) {
-			iface->dhcpv4 = config.main_dhcpv4 ? mode : MODE_DISABLED;
+		int mode = parse_mode(blobmsg_get_string(c));
 
+		if (mode >= 0 && mode <= MODE_SERVER) {
+			iface->dhcpv4 = config.main_dhcpv4 ? mode : MODE_DISABLED;
 			if (iface->dhcpv4 != MODE_DISABLED)
 				iface->ignore = false;
-		} else
-			error("Invalid %s mode configured for interface %s",
+		} else {
+			error("Invalid %s mode configured for interface '%s'",
 			      iface_attrs[IFACE_ATTR_DHCPV4].name, iface->name);
+		}
 	}
 
-	if ((c = tb[IFACE_ATTR_DHCPV6])) {
-		if ((mode = parse_mode(blobmsg_get_string(c))) >= 0) {
-			iface->dhcpv6 = mode;
+	if ((c = tb[IFACE_ATTR_DHCPV6]))
+		parse_iface_mode(c, iface, iface_attrs[IFACE_ATTR_DHCPV6].name, &iface->dhcpv6);
 
-			if (iface->dhcpv6 != MODE_DISABLED)
-				iface->ignore = false;
-		} else
-			error("Invalid %s mode configured for interface '%s'",
-			      iface_attrs[IFACE_ATTR_DHCPV6].name, iface->name);
-	}
-
-	if ((c = tb[IFACE_ATTR_NDP])) {
-		if ((mode = parse_mode(blobmsg_get_string(c))) >= 0) {
-			iface->ndp = mode;
-
-			if (iface->ndp != MODE_DISABLED)
-				iface->ignore = false;
-		} else
-			error("Invalid %s mode configured for interface '%s'",
-			      iface_attrs[IFACE_ATTR_NDP].name, iface->name);
-	}
+	if ((c = tb[IFACE_ATTR_NDP]))
+		parse_iface_mode(c, iface, iface_attrs[IFACE_ATTR_NDP].name, &iface->ndp);
 
 	if ((c = tb[IFACE_ATTR_ROUTER])) {
 		struct blob_attr *cur;
 		unsigned rem;
 
 		blobmsg_for_each_attr(cur, c, rem) {
-			struct in_addr addr4, *tmp;
+			struct in_addr addr4;
 
 			if (blobmsg_type(cur) != BLOBMSG_TYPE_STRING || !blobmsg_check_attr(cur, false))
 				continue;
 
 			if (inet_pton(AF_INET, blobmsg_get_string(cur), &addr4) == 1) {
-				tmp = realloc(iface->dhcpv4_routers,
-					      (iface->dhcpv4_routers_cnt + 1) * sizeof(*iface->dhcpv4_routers));
-				if (!tmp)
+				if (!append_elem((void **)&iface->dhcpv4_routers,
+						 &iface->dhcpv4_routers_cnt, &addr4, sizeof(addr4)))
 					goto err;
-
-				iface->dhcpv4_routers = tmp;
-				iface->dhcpv4_routers[iface->dhcpv4_routers_cnt++] = addr4;
 			} else {
 				error("Invalid %s value configured for interface '%s'",
 				      iface_attrs[IFACE_ATTR_ROUTER].name, iface->name);
@@ -1402,8 +1410,8 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 
 		iface->always_rewrite_dns = true;
 		blobmsg_for_each_attr(cur, c, rem) {
-			struct in_addr addr4, *tmp4;
-			struct in6_addr addr6, *tmp6;
+			struct in_addr addr4;
+			struct in6_addr addr6;
 
 			if (blobmsg_type(cur) != BLOBMSG_TYPE_STRING || !blobmsg_check_attr(cur, false))
 				continue;
@@ -1415,13 +1423,9 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 					continue;
 				}
 
-				tmp4 = realloc(iface->dns_addrs4, (iface->dns_addrs4_cnt + 1) *
-					       sizeof(*iface->dns_addrs4));
-				if (!tmp4)
+				if (!append_elem((void **)&iface->dns_addrs4,
+						 &iface->dns_addrs4_cnt, &addr4, sizeof(addr4)))
 					goto err;
-
-				iface->dns_addrs4 = tmp4;
-				iface->dns_addrs4[iface->dns_addrs4_cnt++] = addr4;
 
 			} else if (inet_pton(AF_INET6, blobmsg_get_string(cur), &addr6) == 1) {
 				if (IN6_IS_ADDR_UNSPECIFIED(&addr6)) {
@@ -1430,13 +1434,9 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 					continue;
 				}
 
-				tmp6 = realloc(iface->dns_addrs6, (iface->dns_addrs6_cnt + 1) *
-					       sizeof(*iface->dns_addrs6));
-				if (!tmp6)
+				if (!append_elem((void **)&iface->dns_addrs6,
+						 &iface->dns_addrs6_cnt, &addr6, sizeof(addr6)))
 					goto err;
-
-				iface->dns_addrs6 = tmp6;
-				iface->dns_addrs6[iface->dns_addrs6_cnt++] = addr6;
 
 			} else {
 				error("Invalid %s value configured for interface '%s'",
@@ -1507,37 +1507,16 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 	if ((c = tb[IFACE_ATTR_DHCPV6_PD]))
 		iface->dhcpv6_pd = blobmsg_get_bool(c);
 
-	if ((c = tb[IFACE_ATTR_DHCPV6_PD_MIN_LEN])) {
-		uint32_t pd_min_len = blobmsg_get_u32(c);
-
-		if (pd_min_len > PD_MIN_LEN_MAX) {
-			pd_min_len = PD_MIN_LEN_MAX;
-			warn("Clamped invalid %s value configured for interface '%s' to %d",
-			     iface_attrs[IFACE_ATTR_DHCPV6_PD_MIN_LEN].name, iface->name, pd_min_len);
-		}
-
-		iface->dhcpv6_pd_min_len = pd_min_len;
-	}
+	if ((c = tb[IFACE_ATTR_DHCPV6_PD_MIN_LEN]))
+		clamp_u32_warn(c, iface, iface_attrs[IFACE_ATTR_DHCPV6_PD_MIN_LEN].name,
+			       0, PD_MIN_LEN_MAX, &iface->dhcpv6_pd_min_len);
 
 	if ((c = tb[IFACE_ATTR_DHCPV6_NA]))
 		iface->dhcpv6_na = blobmsg_get_bool(c);
 
-	if ((c = tb[IFACE_ATTR_DHCPV6_HOSTID_LEN])) {
-		uint32_t original_hostid_len, hostid_len;
-		original_hostid_len = hostid_len = blobmsg_get_u32(c);
-
-		if (hostid_len < HOSTID_LEN_MIN)
-			hostid_len = HOSTID_LEN_MIN;
-		else if (hostid_len > HOSTID_LEN_MAX)
-			hostid_len = HOSTID_LEN_MAX;
-
-		iface->dhcpv6_hostid_len = hostid_len;
-
-		if (original_hostid_len != hostid_len) {
-			warn("Clamped invalid %s value configured for interface '%s' to %d",
-			     iface_attrs[IFACE_ATTR_DHCPV6_HOSTID_LEN].name, iface->name, iface->dhcpv6_hostid_len);
-		}
-	}
+	if ((c = tb[IFACE_ATTR_DHCPV6_HOSTID_LEN]))
+		clamp_u32_warn(c, iface, iface_attrs[IFACE_ATTR_DHCPV6_HOSTID_LEN].name,
+			       HOSTID_LEN_MIN, HOSTID_LEN_MAX, &iface->dhcpv6_hostid_len);
 
 	if ((c = tb[IFACE_ATTR_RA_DEFAULT]))
 		iface->default_router = blobmsg_get_u32(c);
@@ -1550,36 +1529,21 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 			      iface_attrs[IFACE_ATTR_RA_FLAGS].name, iface->name);
 	}
 
-	if ((c = tb[IFACE_ATTR_RA_REACHABLETIME])) {
-		uint32_t ra_reachabletime = blobmsg_get_u32(c);
+	/* RFC4861 §6.2.1 : AdvReachableTime :
+	 * MUST be no greater than 3,600,000 msec
+	 */
+	if ((c = tb[IFACE_ATTR_RA_REACHABLETIME]))
+		clamp_u32_warn(c, iface, iface_attrs[IFACE_ATTR_RA_REACHABLETIME].name,
+			       0, AdvReachableTime, &iface->ra_reachabletime);
 
-		/* RFC4861 §6.2.1 : AdvReachableTime :
-		 * MUST be no greater than 3,600,000 msec
-		 */
-		iface->ra_reachabletime = ra_reachabletime <= AdvReachableTime ? ra_reachabletime : AdvReachableTime;
-		if(ra_reachabletime > AdvReachableTime)
-			warn("Clamped invalid %s value configured for interface '%s' to %d",
-			     iface_attrs[IFACE_ATTR_RA_REACHABLETIME].name, iface->name, iface->ra_reachabletime);
-	}
+	if ((c = tb[IFACE_ATTR_RA_RETRANSTIME]))
+		clamp_u32_warn(c, iface, iface_attrs[IFACE_ATTR_RA_RETRANSTIME].name,
+			       0, RETRANS_TIMER_MAX, &iface->ra_retranstime);
 
-	if ((c = tb[IFACE_ATTR_RA_RETRANSTIME])) {
-		uint32_t ra_retranstime = blobmsg_get_u32(c);
-
-		iface->ra_retranstime = ra_retranstime <= RETRANS_TIMER_MAX ? ra_retranstime : RETRANS_TIMER_MAX;
-		if (ra_retranstime > RETRANS_TIMER_MAX)
-			warn("Clamped invalid %s value configured for interface '%s' to %d",
-			     iface_attrs[IFACE_ATTR_RA_RETRANSTIME].name, iface->name, iface->ra_retranstime);
-	}
-
-	if ((c = tb[IFACE_ATTR_RA_HOPLIMIT])) {
-		uint32_t ra_hoplimit = blobmsg_get_u32(c);
-
-		/* RFC4861 §6.2.1 : AdvCurHopLimit */
-		iface->ra_hoplimit = ra_hoplimit <= AdvCurHopLimit ? ra_hoplimit : AdvCurHopLimit;
-		if(ra_hoplimit > AdvCurHopLimit)
-			warn("Clamped invalid %s value configured for interface '%s' to %d",
-			     iface_attrs[IFACE_ATTR_RA_HOPLIMIT].name, iface->name, iface->ra_hoplimit);
-	}
+	/* RFC4861 §6.2.1 : AdvCurHopLimit */
+	if ((c = tb[IFACE_ATTR_RA_HOPLIMIT]))
+		clamp_u32_warn(c, iface, iface_attrs[IFACE_ATTR_RA_HOPLIMIT].name,
+			       0, AdvCurHopLimit, &iface->ra_hoplimit);
 
 	iface->if_mtu = odhcpd_get_interface_config(iface->ifname, "mtu");
 	if ((c = tb[IFACE_ATTR_RA_MTU])) {
@@ -1637,10 +1601,11 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 	 */
 	if ((c = tb[IFACE_ATTR_RA_MININTERVAL])){
 		uint32_t ra_mininterval = blobmsg_get_u32(c);
+		uint32_t max_mininterval = (iface->ra_maxinterval * 3) / 4;
 		if (ra_mininterval < MinRtrAdvInterval)
 			ra_mininterval = MinRtrAdvInterval; // clamp min
-		else if (ra_mininterval > (0.75 * iface->ra_maxinterval))
-				ra_mininterval = 0.75 * iface->ra_maxinterval; // clamp max
+		else if (ra_mininterval > max_mininterval)
+			ra_mininterval = max_mininterval; // clamp max
 		iface->ra_mininterval = ra_mininterval;
 	}
 
@@ -1769,7 +1734,7 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 		unsigned rem;
 
 		blobmsg_for_each_attr(cur, c, rem) {
-			struct in6_addr addr6, *tmp6;
+			struct in6_addr addr6;
 
 			if (blobmsg_type(cur) != BLOBMSG_TYPE_STRING || !blobmsg_check_attr(cur, false))
 				continue;
@@ -1781,15 +1746,10 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 					continue;
 				}
 
-				tmp6 = realloc(iface->dhcpv6_relay_server_addrs6,
-					       (iface->dhcpv6_relay_server_addrs6_cnt + 1) *
-					       sizeof(*iface->dhcpv6_relay_server_addrs6));
-
-				if (!tmp6)
+				if (!append_elem((void **)&iface->dhcpv6_relay_server_addrs6,
+						 &iface->dhcpv6_relay_server_addrs6_cnt,
+						 &addr6, sizeof(addr6)))
 					goto err;
-
-				iface->dhcpv6_relay_server_addrs6 = tmp6;
-				iface->dhcpv6_relay_server_addrs6[iface->dhcpv6_relay_server_addrs6_cnt++] = addr6;
 			} else {
 				error("Invalid %s value configured for interface '%s'",
 				      iface_attrs[IFACE_ATTR_DHCPV6_RELAY_SERVERS].name, iface->name);
@@ -1806,30 +1766,20 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 				continue;
 
 			char *str = blobmsg_get_string(cur);
-			struct in_addr addr4, *tmp4;
-			struct in6_addr addr6, *tmp6;
+			struct in_addr addr4;
+			struct in6_addr addr6;
 
 			if (inet_pton(AF_INET, str, &addr4) == 1) {
-				if (addr4.s_addr == INADDR_ANY)
+				if (addr4.s_addr == INADDR_ANY ||
+				    !append_elem((void **)&iface->dhcpv4_ntp,
+						 &iface->dhcpv4_ntp_cnt, &addr4, sizeof(addr4)))
 					goto err;
-
-				tmp4 = realloc(iface->dhcpv4_ntp, (iface->dhcpv4_ntp_cnt + 1) * sizeof(*iface->dhcpv4_ntp));
-				if (!tmp4)
-					goto err;
-
-				iface->dhcpv4_ntp = tmp4;
-				iface->dhcpv4_ntp[iface->dhcpv4_ntp_cnt++] = addr4;
 
 			} else if (inet_pton(AF_INET6, str, &addr6) == 1) {
-				if (IN6_IS_ADDR_UNSPECIFIED(&addr6))
+				if (IN6_IS_ADDR_UNSPECIFIED(&addr6) ||
+				    !append_elem((void **)&iface->dhcpv6_sntp,
+						 &iface->dhcpv6_sntp_cnt, &addr6, sizeof(addr6)))
 					goto err;
-
-				tmp6 = realloc(iface->dhcpv6_sntp, (iface->dhcpv6_sntp_cnt + 1) * sizeof(*iface->dhcpv6_sntp));
-				if (!tmp6)
-					goto err;
-
-				iface->dhcpv6_sntp = tmp6;
-				iface->dhcpv6_sntp[iface->dhcpv6_sntp_cnt++] = addr6;
 
 				if (!parse_ntp_options(&iface->dhcpv6_ntp_len, addr6, &iface->dhcpv6_ntp))
 					iface->dhcpv6_ntp_cnt++;

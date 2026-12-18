@@ -1356,8 +1356,14 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 		case DHCPV4_OPT_NTPSERVER:
 			if (!lease)
 				break;
+			if (!iface->dhcpv4_ntp_cnt) {
+				if (!odhcpd_announce_local_ntp(iface))
+					break;
+				reply_ntp.len = sizeof(iface->dhcpv4_own_ip.addr.in);
+				iov[IOV_NTP_ADDR].iov_base = &iface->dhcpv4_own_ip.addr.in;
+			}
 			iov[IOV_NTP].iov_len = sizeof(reply_ntp);
-			iov[IOV_NTP_ADDR].iov_len = iface->dhcpv4_ntp_cnt * sizeof(*iface->dhcpv4_ntp);
+			iov[IOV_NTP_ADDR].iov_len = reply_ntp.len;
 			break;
 
 		case DHCPV4_OPT_POSIX_TIMEZONE:

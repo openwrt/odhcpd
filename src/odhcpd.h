@@ -234,6 +234,9 @@ struct sys_conf {
 	size_t posix_tz_len;
 	uint8_t *tzdb_tz;
 	size_t tzdb_tz_len;
+	bool ntp_server_all;
+	char **ntp_server_ifaces;
+	size_t ntp_server_ifaces_cnt;
 };
 
 struct duid {
@@ -617,6 +620,9 @@ ssize_t odhcpd_send(int socket, struct sockaddr_in6 *dest,
 ssize_t odhcpd_try_send_with_src(int socket, struct sockaddr_in6 *dest,
 		struct iovec *iov, size_t iov_len,
 		struct interface *iface);
+bool odhcpd_announce_local_ntp(const struct interface *iface);
+bool odhcpd_get_interface_service_addr6(struct interface *iface,
+		struct in6_addr *addr6);
 bool odhcpd_get_interface_dns_addr6(struct interface *iface,
 				    struct in6_addr *dns_addr6);
 bool odhcpd_get_interface_linklocal_addr(struct interface *iface,

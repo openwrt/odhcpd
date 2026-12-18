@@ -354,20 +354,36 @@ ssize_t odhcpd_try_send_with_src(int socket, struct sockaddr_in6 *dest,
 	}
 }
 
+/* Return whether to announce the local NTP server on the interface */
+bool odhcpd_announce_local_ntp(const struct interface *iface)
+{
+	if (iface->dhcpv4_ntp_cnt || iface->dhcpv6_ntp_cnt)
+		return false;
+
+	if (sys_conf.ntp_server_all)
+		return true;
+
+	for (size_t i = 0; i < sys_conf.ntp_server_ifaces_cnt; i++) {
+		const char *name = sys_conf.ntp_server_ifaces[i];
+
+		if (!strcmp(name, iface->name) || (iface->ifname && !strcmp(name, iface->ifname)))
+			return true;
+	}
+
+	return false;
+}
+
 /*
- * DNS address selection criteria order :
+ * Service (DNS, NTP) address selection criteria order :
  * - use IPv6 address with valid lifetime if none is yet selected
  * - use IPv6 address with a preferred lifetime if the already selected IPv6 address is deprecated
  * - use an IPv6 ULA address if the already selected IPv6 address is not an ULA address
  * - use the IPv6 address with the longest preferred lifetime
  */
-bool odhcpd_get_interface_dns_addr6(struct interface *iface, struct in6_addr *dns_addr6)
+bool odhcpd_get_interface_service_addr6(struct interface *iface, struct in6_addr *addr6)
 {
 	time_t now = odhcpd_time();
 	ssize_t m = -1;
-
-	if (!iface->dns_service)
-		return false;
 
 	for (size_t i = 0; i < iface->addr6_len; ++i) {
 		if (iface->addr6[i].valid_lt <= (uint32_t)now)
@@ -395,11 +411,19 @@ bool odhcpd_get_interface_dns_addr6(struct interface *iface, struct in6_addr *dn
 	}
 
 	if (m >= 0) {
-		*dns_addr6 = iface->addr6[m].addr.in6;
+		*addr6 = iface->addr6[m].addr.in6;
 		return true;
 	}
 
-	return odhcpd_get_interface_linklocal_addr(iface, dns_addr6);
+	return odhcpd_get_interface_linklocal_addr(iface, addr6);
+}
+
+bool odhcpd_get_interface_dns_addr6(struct interface *iface, struct in6_addr *dns_addr6)
+{
+	if (!iface->dns_service)
+		return false;
+
+	return odhcpd_get_interface_service_addr6(iface, dns_addr6);
 }
 
 struct interface* odhcpd_get_interface_by_index(int ifindex)

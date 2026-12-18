@@ -56,6 +56,9 @@ struct sys_conf sys_conf = {
 	.posix_tz_len = 0,
 	.tzdb_tz = NULL, // "zonename"
 	.tzdb_tz_len = 0,
+	.ntp_server_all = false,
+	.ntp_server_ifaces = NULL,
+	.ntp_server_ifaces_cnt = 0,
 };
 
 #define HOSTID_LEN_MIN	12
@@ -246,6 +249,24 @@ static const struct blobmsg_policy system_attrs[SYSTEM_ATTR_MAX] = {
 const struct uci_blob_param_list system_attr_list = {
 	.n_params = SYSTEM_ATTR_MAX,
 	.params = system_attrs,
+};
+
+enum {
+	TIMESERVER_ATTR_ENABLED,
+	TIMESERVER_ATTR_ENABLE_SERVER,
+	TIMESERVER_ATTR_INTERFACE,
+	TIMESERVER_ATTR_MAX
+};
+
+static const struct blobmsg_policy timeserver_attrs[TIMESERVER_ATTR_MAX] = {
+	[TIMESERVER_ATTR_ENABLED] = { .name = "enabled", .type = BLOBMSG_TYPE_BOOL },
+	[TIMESERVER_ATTR_ENABLE_SERVER] = { .name = "enable_server", .type = BLOBMSG_TYPE_BOOL },
+	[TIMESERVER_ATTR_INTERFACE] = { .name = "interface", .type = BLOBMSG_TYPE_ARRAY },
+};
+
+const struct uci_blob_param_list timeserver_attr_list = {
+	.n_params = TIMESERVER_ATTR_MAX,
+	.params = timeserver_attrs,
 };
 
 enum {
@@ -531,6 +552,75 @@ static void set_timezone_info_from_uci(struct uci_section *s)
 
 	if ((c = tb[SYSTEM_ATTR_ZONENAME]))
 		set_tz_string(blobmsg_get_string(c), &sys_conf.tzdb_tz, &sys_conf.tzdb_tz_len);
+}
+
+static bool append_elem(void **arr, size_t *cnt, const void *elem, size_t elem_sz)
+{
+	void *tmp = realloc(*arr, (*cnt + 1) * elem_sz);
+
+	if (!tmp)
+		return false;
+
+	memcpy((uint8_t *)tmp + (*cnt) * elem_sz, elem, elem_sz);
+	*arr = tmp;
+	(*cnt)++;
+	return true;
+}
+
+/* Forget the local NTP server */
+static void clear_ntp_server(void)
+{
+	for (size_t i = 0; i < sys_conf.ntp_server_ifaces_cnt; i++)
+		free(sys_conf.ntp_server_ifaces[i]);
+	free(sys_conf.ntp_server_ifaces);
+	sys_conf.ntp_server_ifaces = NULL;
+	sys_conf.ntp_server_ifaces_cnt = 0;
+	sys_conf.ntp_server_all = false;
+}
+
+/* Add an interface (logical or device name) the local NTP server serves */
+static bool add_ntp_server_iface(const char *name)
+{
+	char *copy = strdup(name);
+
+	if (!copy)
+		return false;
+
+	if (!append_elem((void **)&sys_conf.ntp_server_ifaces,
+			 &sys_conf.ntp_server_ifaces_cnt, &copy, sizeof(copy))) {
+		free(copy);
+		return false;
+	}
+
+	return true;
+}
+
+/* Read whether ntpd (busybox or ntp.org) runs as a server, and on which interfaces */
+static void set_ntp_server_from_uci(struct uci_section *s)
+{
+	struct blob_attr *tb[TIMESERVER_ATTR_MAX], *c, *cur;
+	size_t rem;
+
+	blob_buf_init(&b, 0);
+	uci_to_blob(&b, s, &timeserver_attr_list);
+	blobmsg_parse(timeserver_attrs, TIMESERVER_ATTR_MAX, tb, blob_data(b.head), blob_len(b.head));
+
+	if ((c = tb[TIMESERVER_ATTR_ENABLED]) && !blobmsg_get_bool(c))
+		return;
+
+	if (!(c = tb[TIMESERVER_ATTR_ENABLE_SERVER]) || !blobmsg_get_bool(c))
+		return;
+
+	/* No interfaces listed: it serves all of them */
+	c = tb[TIMESERVER_ATTR_INTERFACE];
+	if (!c || blobmsg_check_array(c, BLOBMSG_TYPE_STRING) <= 0) {
+		sys_conf.ntp_server_all = true;
+		return;
+	}
+
+	blobmsg_for_each_attr(cur, c, rem)
+		if (!add_ntp_server_iface(blobmsg_get_string(cur)))
+			error("Failed to store the NTP server interface %s", blobmsg_get_string(cur));
 }
 
 static uint32_t parse_leasetime(struct blob_attr *c) {
@@ -1155,19 +1245,6 @@ static void parse_iface_mode(struct blob_attr *c, struct interface *iface,
 	} else {
 		error("Invalid %s mode configured for interface '%s'", attr_name, iface->name);
 	}
-}
-
-static bool append_elem(void **arr, size_t *cnt, const void *elem, size_t elem_sz)
-{
-	void *tmp = realloc(*arr, (*cnt + 1) * elem_sz);
-
-	if (!tmp)
-		return false;
-
-	memcpy((uint8_t *)tmp + (*cnt) * elem_sz, elem, elem_sz);
-	*arr = tmp;
-	(*cnt)++;
-	return true;
 }
 
 static void clamp_u32_warn(struct blob_attr *c, const struct interface *iface,
@@ -2388,6 +2465,7 @@ void odhcpd_reload(void)
 	free(sys_conf.tzdb_tz);
 	sys_conf.tzdb_tz = NULL;
 	sys_conf.tzdb_tz_len = 0;
+	clear_ntp_server();
 
 	struct uci_package *system = NULL;
 	if (!uci_load(uci, uci_system_path, &system)) {
@@ -2398,6 +2476,15 @@ void odhcpd_reload(void)
 			struct uci_section *s = uci_to_section(e);
 			if (!strcmp(s->type, "system")) {
 				set_timezone_info_from_uci(s);
+				break;
+			}
+		}
+
+		/* 6. NTP server (sysntpd only reads the timeserver section "ntp") */
+		uci_foreach_element(&system->sections, e) {
+			struct uci_section *s = uci_to_section(e);
+			if (!strcmp(s->type, "timeserver") && !strcmp(s->e.name, "ntp")) {
+				set_ntp_server_from_uci(s);
 				break;
 			}
 		}

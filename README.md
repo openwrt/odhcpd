@@ -118,7 +118,7 @@ and may also receive information from ubus
 | ndproxy_slave		|bool	| 0	| NDProxy external slave |
 | ndp_from_link_local	|bool	| 1	| Use link-local source addresses for NDP operations (RFC 4861, §4.2 compliance) and macOS compatibility |
 | prefix_filter		|string	|`::/0`	| Only advertise on-link prefixes within the provided IPv6 prefix; others are filtered out. [IPv6 prefix] |
-| ntp			|list	|`<local address>`| NTP servers to announce accepts IPv4 and IPv6 |
+| ntp			|list	|`<local address>`| NTP servers to announce accepts IPv4 and IPv6. If unset, the local address is announced if the system's NTP server serves this interface. |
 | upstream		|list	| -	| A list of interfaces which can be used as a source of configuration information (e.g. for NTP servers, if not set explicitly). |
 | captive_portal_uri |string | no  | The API URI to be sent in RFC8910 captive portal options, via DHCPv4, DHCPv6, and ICMPv6 RA. |
 | ipv6_only_preferred   |integer| 0 | Indicate that IPv6-only mode is preferred (RFC8925) [V6ONLY_WAIT time in seconds] |
@@ -162,6 +162,16 @@ of the following options:
 | :------------ | :---- | :---- | :---------- |
 | timezone   |string | no | e.g. `EST5EDT4,M3.2.0/02:00,M11.1.0/02:00` |
 | zonename    |string| no  | e.g. `Europe/Zurich` |
+
+### System variables for the NTP server (uci system.ntp)
+Without `list ntp`, the local address is announced as NTP server on interfaces the
+system's NTP server serves.
+
+| Option  | Type  |Required|Description |
+| :------------ | :---- | :---- | :---------- |
+| enabled   |bool | no | NTP enabled (default 1) |
+| enable_server    |bool| no  | NTP server enabled (default 0) |
+| interface    |list| no  | Interfaces (logical or device names) the NTP server serves, all if unset |
 
 
 ## ubus Interface

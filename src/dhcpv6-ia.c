@@ -1667,6 +1667,22 @@ ssize_t dhcpv6_ia_handle_IAs(uint8_t *buf, size_t buflen, struct interface *ifac
 			dhcpv6_end_lease(expired);
 		}
 
+		/* Take the host's lease over from its other DUIDs */
+		if (!a && is_na && lease_cfg && lease_cfg->hostid &&
+		    (hdr->msg_type == DHCPV6_MSG_SOLICIT ||
+		     hdr->msg_type == DHCPV6_MSG_REQUEST ||
+		     hdr->msg_type == DHCPV6_MSG_REBIND)) {
+			struct dhcpv6_lease *tmp;
+
+			list_for_each_entry_safe(c, tmp, &lease_cfg->dhcpv6_leases, lease_cfg_list) {
+				if (c->iface != iface || !(c->flags & OAF_DHCPV6_NA) ||
+				    (c->duid_len == duid_len && !memcmp(c->duid, duid, duid_len)))
+					continue;
+
+				dhcpv6_end_lease(c);
+			}
+		}
+
 proceed:
 		/* Generic message handling */
 		uint16_t status = DHCPV6_STATUS_OK;

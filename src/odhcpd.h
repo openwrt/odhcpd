@@ -72,6 +72,10 @@
 #define _o_noreturn __attribute__((__noreturn__))
 #endif /* _o_noreturn */
 
+#ifndef _o_nonnull
+#define _o_nonnull __attribute__((__nonnull__))
+#endif /* _o_nonnull */
+
 #define ALL_IPV6_NODES "ff02::1"
 #define ALL_IPV6_ROUTERS "ff02::2"
 
@@ -648,7 +652,8 @@ typedef void (*odhcpd_enum_addr6_cb_t)(struct dhcpv6_lease *lease,
 				       void *arg);
 void odhcpd_enum_addr6(struct dhcpv6_lease *lease, time_t now,
 		       odhcpd_enum_addr6_cb_t func, void *arg);
-int odhcpd_parse_addr6_prefix(const char *str, struct in6_addr *addr, uint8_t *prefix);
+bool odhcpd_parse_addr6_prefix(const char *str, struct in6_addr *addr,
+			       uint8_t *prefix_len) _o_nonnull;
 bool odhcpd_hostname_valid(const char *name);
 
 void db_init_iface(struct interface *iface);

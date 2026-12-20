@@ -173,6 +173,13 @@ system's NTP server serves.
 | enable_server    |bool| no  | NTP server enabled (default 0) |
 | interface    |list| no  | Interfaces (logical or device names) the NTP server serves, all if unset |
 
+### chrony NTP server (uci chrony, sections of type allow)
+chronyd as NTP server: the local address is also announced on the interfaces of these sections.
+
+| Option  | Type  |Required|Description |
+| :------------ | :---- | :---- | :---------- |
+| interface    |list| no  | Interfaces (logical or device names) chronyd serves |
+
 
 ## ubus Interface
 

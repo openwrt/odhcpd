@@ -270,6 +270,20 @@ const struct uci_blob_param_list timeserver_attr_list = {
 };
 
 enum {
+	CHRONY_ALLOW_ATTR_INTERFACE,
+	CHRONY_ALLOW_ATTR_MAX
+};
+
+static const struct blobmsg_policy chrony_allow_attrs[CHRONY_ALLOW_ATTR_MAX] = {
+	[CHRONY_ALLOW_ATTR_INTERFACE] = { .name = "interface", .type = BLOBMSG_TYPE_ARRAY },
+};
+
+const struct uci_blob_param_list chrony_allow_attr_list = {
+	.n_params = CHRONY_ALLOW_ATTR_MAX,
+	.params = chrony_allow_attrs,
+};
+
+enum {
 	GLOBAL_ATTR_DUID,
 	GLOBAL_ATTR_MAX
 };
@@ -617,6 +631,24 @@ static void set_ntp_server_from_uci(struct uci_section *s)
 		sys_conf.ntp_server_all = true;
 		return;
 	}
+
+	blobmsg_for_each_attr(cur, c, rem)
+		if (!add_ntp_server_iface(blobmsg_get_string(cur)))
+			error("Failed to store the NTP server interface %s", blobmsg_get_string(cur));
+}
+
+/* Read the interfaces chronyd serves NTP on (allow sections) */
+static void set_ntp_server_from_chrony_uci(struct uci_section *s)
+{
+	struct blob_attr *tb[CHRONY_ALLOW_ATTR_MAX], *c, *cur;
+	size_t rem;
+
+	blob_buf_init(&b, 0);
+	uci_to_blob(&b, s, &chrony_allow_attr_list);
+	blobmsg_parse(chrony_allow_attrs, CHRONY_ALLOW_ATTR_MAX, tb, blob_data(b.head), blob_len(b.head));
+
+	if (!(c = tb[CHRONY_ALLOW_ATTR_INTERFACE]))
+		return;
 
 	blobmsg_for_each_attr(cur, c, rem)
 		if (!add_ntp_server_iface(blobmsg_get_string(cur)))
@@ -2385,6 +2417,7 @@ void odhcpd_reload(void)
 	char *uci_dhcp_path = "dhcp";
 	char *uci_system_path = "system";
 	char *uci_network_path = "network";
+	char *uci_chrony_path = "chrony";
 
 	if (!uci)
 		return;
@@ -2398,6 +2431,8 @@ void odhcpd_reload(void)
 		sprintf(uci_system_path, "%s/system", config.uci_cfgdir);
 		uci_network_path = alloca(dlen + sizeof("/network"));
 		sprintf(uci_network_path, "%s/network", config.uci_cfgdir);
+		uci_chrony_path = alloca(dlen + sizeof("/chrony"));
+		sprintf(uci_chrony_path, "%s/chrony", config.uci_cfgdir);
 	}
 
 	vlist_update(&lease_cfgs);
@@ -2490,6 +2525,19 @@ void odhcpd_reload(void)
 		}
 	}
 	uci_unload(uci, system);
+
+	struct uci_package *chrony = NULL;
+	if (!uci_load(uci, uci_chrony_path, &chrony)) {
+		struct uci_element *e;
+
+		/* 7. NTP server (chronyd) */
+		uci_foreach_element(&chrony->sections, e) {
+			struct uci_section *s = uci_to_section(e);
+			if (!strcmp(s->type, "allow"))
+				set_ntp_server_from_chrony_uci(s);
+		}
+	}
+	uci_unload(uci, chrony);
 
 	vlist_flush(&lease_cfgs);
 	dhcpv4_check_lease_cfgs();

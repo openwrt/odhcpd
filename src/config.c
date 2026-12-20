@@ -1249,6 +1249,34 @@ err:
 	return -1;
 }
 
+/* NAT64 prefix lengths by Prefix Length Code, RFC 8781 sec. 4 */
+static const uint8_t pref64_lengths[] = { 96, 64, 56, 48, 40, 32 };
+
+/* Parse the NAT64 prefix for the PREF64 option */
+static _o_nonnull bool parse_pref64(const char *str, struct interface *iface)
+{
+	struct in6_addr addr;
+	uint8_t len, plc;
+
+	iface->pref64_length = 0;
+	if (!odhcpd_parse_addr6_prefix(str, &addr, &len))
+		return false;
+
+	for (plc = 0; plc < ARRAY_SIZE(pref64_lengths); plc++) {
+		if (pref64_lengths[plc] == len)
+			break;
+	}
+
+	if (plc == ARRAY_SIZE(pref64_lengths))
+		return false;
+
+	memset(iface->pref64_prefix, 0, sizeof(iface->pref64_prefix));
+	odhcpd_bmemcpy(iface->pref64_prefix, &addr, len);
+	iface->pref64_plc = plc;
+	iface->pref64_length = len;
+	return true;
+}
+
 static int avl_ipv4_cmp(const void *k1, const void *k2, _o_unused void *ptr)
 {
 	return memcmp(k1, k2, sizeof(struct in_addr));
@@ -1752,50 +1780,9 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 		}
 	}
 
-	if ((c = tb[IFACE_ATTR_RA_PREF64])) {
-		struct in6_addr addr;
-
-		odhcpd_parse_addr6_prefix(blobmsg_get_string(c),
-					  &addr, &iface->pref64_length);
-
-		iface->pref64_prefix[0] = addr.s6_addr32[0];
-		switch (iface->pref64_length) {
-		case 96:
-			iface->pref64_plc = 0;
-			iface->pref64_prefix[1] = addr.s6_addr32[1];
-			iface->pref64_prefix[2] = addr.s6_addr32[2];
-			break;
-		case 64:
-			iface->pref64_plc = 1;
-			iface->pref64_prefix[1] = addr.s6_addr32[1];
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 56:
-			iface->pref64_plc = 2;
-			iface->pref64_prefix[1] = addr.s6_addr32[1] & htonl(0xffffff00);
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 48:
-			iface->pref64_plc = 3;
-			iface->pref64_prefix[1] = addr.s6_addr32[1] & htonl(0xffff0000);
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 40:
-			iface->pref64_plc = 4;
-			iface->pref64_prefix[1] = addr.s6_addr32[1] & htonl(0xff000000);
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 32:
-			iface->pref64_plc = 5;
-			iface->pref64_prefix[1] = 0;
-			iface->pref64_prefix[2] = 0;
-			break;
-		default:
-			warn("Invalid PREF64 prefix size (%d), ignoring ra_pref64 option!",
-			     iface->pref64_length);
-			iface->pref64_length = 0;
-		}
-	}
+	if ((c = tb[IFACE_ATTR_RA_PREF64]) && !parse_pref64(blobmsg_get_string(c), iface))
+		error("Invalid %s value configured for interface '%s'",
+		      iface_attrs[IFACE_ATTR_RA_PREF64].name, iface->name);
 
 	if ((c = tb[IFACE_ATTR_IPV6_ONLY_PREFERRED])) {
 		uint32_t v6only_wait = blobmsg_get_u32(c);
@@ -1833,10 +1820,13 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 	if ((c = tb[IFACE_ATTR_NDP_FROM_LINK_LOCAL]))
 		iface->ndp_from_link_local = blobmsg_get_bool(c);
 
-	if ((c = tb[IFACE_ATTR_PREFIX_FILTER]))
-		odhcpd_parse_addr6_prefix(blobmsg_get_string(c),
-					  &iface->pio_filter_addr,
-					  &iface->pio_filter_length);
+	if ((c = tb[IFACE_ATTR_PREFIX_FILTER]) &&
+	    !odhcpd_parse_addr6_prefix(blobmsg_get_string(c),
+				       &iface->pio_filter_addr,
+				       &iface->pio_filter_length)) {
+		error("Invalid %s value configured for interface '%s'",
+		      iface_attrs[IFACE_ATTR_PREFIX_FILTER].name, iface->name);
+	}
 
 	if (overwrite && (c = tb[IFACE_ATTR_DHCPV6_RELAY_SERVERS])) {
 		struct blob_attr *cur;

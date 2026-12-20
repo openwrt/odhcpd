@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <fcntl.h>
 #include <resolv.h>
 #include <signal.h>
@@ -655,28 +656,49 @@ static void set_ntp_server_from_chrony_uci(struct uci_section *s)
 			error("Failed to store the NTP server interface %s", blobmsg_get_string(cur));
 }
 
-static uint32_t parse_leasetime(struct blob_attr *c) {
-	char *val = blobmsg_get_string(c), *endptr = NULL;
-	uint32_t time = strcmp(val, "infinite") ? (uint32_t)strtod(val, &endptr) : UINT32_MAX;
+/* Parse a time in seconds with an optional unit, or "infinite" */
+static _o_nonnull bool parse_leasetime(struct blob_attr *c, uint32_t *time)
+{
+	const char *val = blobmsg_get_string(c);
+	unsigned long long t;
+	uint32_t unit;
+	char *endptr;
 
-	if (time && endptr && endptr[0]) {
-		switch(endptr[0]) {
-			case 's': break; /* seconds */
-			case 'm': time *= 60; break; /* minutes */
-			case 'h': time *= 3600; break; /* hours */
-			case 'd': time *= 24 * 3600; break; /* days */
-			case 'w': time *= 7 * 24 * 3600; break; /* weeks */
-			default: goto err;
-		}
+	if (!strcmp(val, "infinite")) {
+		*time = UINT32_MAX;
+		return true;
 	}
 
-	if (time < 60)
-		time = 60;
+	if (!isdigit((unsigned char)*val))
+		return false;
 
-	return time;
+	t = strtoull(val, &endptr, 10);
+	switch (*endptr) {
+	case '\0':
+	case 's':
+		unit = 1;
+		break;
+	case 'm':
+		unit = 60;
+		break;
+	case 'h':
+		unit = 60 * 60;
+		break;
+	case 'd':
+		unit = 24 * 60 * 60;
+		break;
+	case 'w':
+		unit = 7 * 24 * 60 * 60;
+		break;
+	default:
+		return false;
+	}
 
-err:
-	return 0;
+	if ((*endptr && endptr[1]) || t > UINT32_MAX / unit)
+		return false;
+
+	*time = max(t * unit, 60);
+	return true;
 }
 
 static void free_lease_cfg(struct lease_cfg *lease_cfg)
@@ -737,6 +759,16 @@ static bool parse_duid(struct duid *duid, struct blob_attr *c)
 static int cmp_iface_name(const void *a, const void *b)
 {
 	return strcmp(*(char * const *)a, *(char * const *)b);
+}
+
+/* Log an invalid option of a host section */
+static void log_invalid_host_attr(struct blob_attr **tb, const char *uci_section, int attr)
+{
+	const char *host = tb[LEASE_CFG_ATTR_NAME] ?
+		blobmsg_get_string(tb[LEASE_CFG_ATTR_NAME]) : uci_section;
+
+	error("Invalid %s value configured for host '%s'",
+	      lease_cfg_attrs[attr].name, host ? host : "");
 }
 
 int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_section)
@@ -873,12 +905,11 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		lease_cfg->hostid = ((i4a / 100) << 8) | (((i4a % 100) / 10) << 4) | (i4a % 10);
 	}
 
-	if ((c = tb[LEASE_CFG_ATTR_LEASETIME])) {
-		uint32_t time = parse_leasetime(c);
-		if (time == 0)
+	/* Keep a host section with the interface's lease time, reject it over ubus */
+	if ((c = tb[LEASE_CFG_ATTR_LEASETIME]) && !parse_leasetime(c, &lease_cfg->leasetime)) {
+		log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_LEASETIME);
+		if (!uci_section)
 			goto err;
-
-		lease_cfg->leasetime = time;
 	}
 
 	INIT_LIST_HEAD(&lease_cfg->dhcpv6_leases);
@@ -1285,11 +1316,7 @@ static int avl_ipv4_cmp(const void *k1, const void *k2, _o_unused void *ptr)
 static void parse_iface_leasetime(struct blob_attr *c, const struct interface *iface,
 				  const char *attr_name, uint32_t *dst)
 {
-	uint32_t time = parse_leasetime(c);
-
-	if (time > 0)
-		*dst = time;
-	else
+	if (!parse_leasetime(c, dst))
 		error("Invalid %s value configured for interface '%s'", attr_name, iface->name);
 }
 

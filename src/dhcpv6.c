@@ -70,7 +70,6 @@ int dhcpv6_setup_interface(struct interface *iface, bool enable)
 		struct sockaddr_in6 bind_addr = {AF_INET6, htons(DHCPV6_SERVER_PORT),
 					0, IN6ADDR_ANY_INIT, 0};
 		struct ipv6_mreq mreq;
-		int val = 1;
 
 		iface->dhcpv6_event.uloop.fd = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
 		if (iface->dhcpv6_event.uloop.fd < 0) {
@@ -80,46 +79,13 @@ int dhcpv6_setup_interface(struct interface *iface, bool enable)
 		}
 
 		/* Basic IPv6 configuration */
-		if (setsockopt(iface->dhcpv6_event.uloop.fd, SOL_SOCKET, SO_BINDTODEVICE,
-					iface->ifname, strlen(iface->ifname)) < 0) {
-			error("setsockopt(SO_BINDTODEVICE): %m");
-			ret = -1;
-			goto out;
-		}
-
-		if (setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_V6ONLY,
-					&val, sizeof(val)) < 0) {
-			error("setsockopt(IPV6_V6ONLY): %m");
-			ret = -1;
-			goto out;
-		}
-
-		if (setsockopt(iface->dhcpv6_event.uloop.fd, SOL_SOCKET, SO_REUSEADDR,
-					&val, sizeof(val)) < 0) {
-			error("setsockopt(SO_REUSEADDR): %m");
-			ret = -1;
-			goto out;
-		}
-
-		if (setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_RECVPKTINFO,
-					&val, sizeof(val)) < 0) {
-			error("setsockopt(IPV6_RECVPKTINFO): %m");
-			ret = -1;
-			goto out;
-		}
-
-		val = DHCPV6_HOP_COUNT_LIMIT;
-		if (setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS,
-					&val, sizeof(val)) < 0) {
-			error("setsockopt(IPV6_MULTICAST_HOPS): %m");
-			ret = -1;
-			goto out;
-		}
-
-		val = 0;
-		if (setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP,
-					&val, sizeof(val)) < 0) {
-			error("setsockopt(IPV6_MULTICAST_LOOP): %m");
+		if (odhcpd_setsockopt(iface->dhcpv6_event.uloop.fd, SOL_SOCKET, SO_BINDTODEVICE,
+					iface->ifname, strlen(iface->ifname)) < 0 ||
+		    odhcpd_setsockopt_int(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_V6ONLY, 1) < 0 ||
+		    odhcpd_setsockopt_int(iface->dhcpv6_event.uloop.fd, SOL_SOCKET, SO_REUSEADDR, 1) < 0 ||
+		    odhcpd_setsockopt_int(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, 1) < 0 ||
+		    odhcpd_setsockopt_int(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, DHCPV6_HOP_COUNT_LIMIT) < 0 ||
+		    odhcpd_setsockopt_int(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, 0) < 0) {
 			ret = -1;
 			goto out;
 		}
@@ -135,9 +101,8 @@ int dhcpv6_setup_interface(struct interface *iface, bool enable)
 		inet_pton(AF_INET6, ALL_DHCPV6_RELAYS, &mreq.ipv6mr_multiaddr);
 		mreq.ipv6mr_interface = iface->ifindex;
 
-		if (setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP,
+		if (odhcpd_setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP,
 					&mreq, sizeof(mreq)) < 0) {
-			error("setsockopt(IPV6_ADD_MEMBERSHIP): %m");
 			ret = -1;
 			goto out;
 		}
@@ -147,9 +112,8 @@ int dhcpv6_setup_interface(struct interface *iface, bool enable)
 			inet_pton(AF_INET6, ALL_DHCPV6_SERVERS, &mreq.ipv6mr_multiaddr);
 			mreq.ipv6mr_interface = iface->ifindex;
 
-			if (setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP,
+			if (odhcpd_setsockopt(iface->dhcpv6_event.uloop.fd, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP,
 						&mreq, sizeof(mreq)) < 0) {
-				error("setsockopt(IPV6_ADD_MEMBERSHIP): %m");
 				ret = -1;
 				goto out;
 			}

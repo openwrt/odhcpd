@@ -541,9 +541,19 @@ int odhcpd_deregister(struct odhcpd_event *event)
 	return uloop_fd_delete(&event->uloop);
 }
 
-void odhcpd_process(struct odhcpd_event *event)
+int odhcpd_setsockopt_named(int fd, int level, int optname, const char *optname_str,
+			    const void *optval, socklen_t optlen)
 {
-	odhcpd_receive_packets(&event->uloop, 0);
+	int ret = setsockopt(fd, level, optname, optval, optlen);
+	if (ret < 0)
+		error("setsockopt(%s): %m", optname_str);
+	return ret;
+}
+
+int odhcpd_setsockopt_int_named(int fd, int level, int optname, const char *optname_str,
+				int val)
+{
+	return odhcpd_setsockopt_named(fd, level, optname, optname_str, &val, sizeof(val));
 }
 
 void odhcpd_urandom(void *data, size_t len)

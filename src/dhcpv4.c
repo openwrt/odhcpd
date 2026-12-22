@@ -1741,7 +1741,6 @@ bool dhcpv4_setup_interface(struct interface *iface, bool enable)
 		.sin_port = htons(DHCPV4_SERVER_PORT),
 		.sin_addr = { INADDR_ANY },
 	};
-	int val;
 	int fd;
 	bool keep;
 
@@ -1782,44 +1781,15 @@ bool dhcpv4_setup_interface(struct interface *iface, bool enable)
 		goto error;
 	}
 
-	if (setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, &bpf, sizeof(bpf)) < 0) {
-		error("setsockopt(SO_ATTACH_FILTER): %m");
+	if (odhcpd_setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, &bpf, sizeof(bpf)) < 0 ||
+	    odhcpd_setsockopt_int(fd, SOL_SOCKET, SO_REUSEADDR, 1) < 0 ||
+	    odhcpd_setsockopt_int(fd, SOL_SOCKET, SO_BROADCAST, 1) < 0 ||
+	    odhcpd_setsockopt_int(fd, IPPROTO_IP, IP_PKTINFO, 1) < 0 ||
+	    odhcpd_setsockopt_int(fd, IPPROTO_IP, IP_TOS, IPTOS_CLASS_CS6) < 0 ||
+	    odhcpd_setsockopt_int(fd, IPPROTO_IP, IP_MTU_DISCOVER, IP_PMTUDISC_DONT) < 0 ||
+	    odhcpd_setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, iface->ifname,
+			      strlen(iface->ifname)) < 0)
 		goto error;
-	}
-
-	val = 1;
-	if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) < 0) {
-		error("setsockopt(SO_REUSEADDR): %m");
-		goto error;
-	}
-
-	if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &val, sizeof(val)) < 0) {
-		error("setsockopt(SO_BROADCAST): %m");
-		goto error;
-	}
-
-	if (setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &val, sizeof(val)) < 0) {
-		error("setsockopt(IP_PKTINFO): %m");
-		goto error;
-	}
-
-	val = IPTOS_CLASS_CS6;
-	if (setsockopt(fd, IPPROTO_IP, IP_TOS, &val, sizeof(val)) < 0) {
-		error("setsockopt(IP_TOS): %m");
-		goto error;
-	}
-
-	val = IP_PMTUDISC_DONT;
-	if (setsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, &val, sizeof(val)) < 0) {
-		error("setsockopt(IP_MTU_DISCOVER): %m");
-		goto error;
-	}
-
-	if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, iface->ifname,
-		       strlen(iface->ifname)) < 0) {
-		error("setsockopt(SO_BINDTODEVICE): %m");
-		goto error;
-	}
 
 	if (bind(fd, (const struct sockaddr *)&bind_addr, sizeof(bind_addr)) < 0) {
 		error("bind(): %m");

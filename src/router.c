@@ -82,7 +82,6 @@ int router_setup_interface(struct interface *iface, bool enable)
 	} else if (enable) {
 		struct icmp6_filter filt;
 		struct ipv6_mreq mreq;
-		int val = 2;
 
 		if (iface->router_event.uloop.fd < 0) {
 			/* Open ICMPv6 socket */
@@ -94,58 +93,18 @@ int router_setup_interface(struct interface *iface, bool enable)
 				goto out;
 			}
 
-			if (setsockopt(iface->router_event.uloop.fd, SOL_SOCKET, SO_BINDTODEVICE,
-						iface->ifname, strlen(iface->ifname)) < 0) {
-				error("setsockopt(SO_BINDTODEVICE): %m");
-				ret = -1;
-				goto out;
-			}
-
-			/* Let the kernel compute our checksums */
-			if (setsockopt(iface->router_event.uloop.fd, IPPROTO_RAW, IPV6_CHECKSUM,
-						&val, sizeof(val)) < 0) {
-				error("setsockopt(IPV6_CHECKSUM): %m");
-				ret = -1;
-				goto out;
-			}
-
-			/* This is required by RFC 4861 */
-			val = 255;
-			if (setsockopt(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS,
-						&val, sizeof(val)) < 0) {
-				error("setsockopt(IPV6_MULTICAST_HOPS): %m");
-				ret = -1;
-				goto out;
-			}
-
-			if (setsockopt(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_UNICAST_HOPS,
-						&val, sizeof(val)) < 0) {
-				error("setsockopt(IPV6_UNICAST_HOPS): %m");
-				ret = -1;
-				goto out;
-			}
-
-			/* We need to know the source interface */
-			val = 1;
-			if (setsockopt(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_RECVPKTINFO,
-						&val, sizeof(val)) < 0) {
-				error("setsockopt(IPV6_RECVPKTINFO): %m");
-				ret = -1;
-				goto out;
-			}
-
-			if (setsockopt(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT,
-						&val, sizeof(val)) < 0) {
-				error("setsockopt(IPV6_RECVHOPLIMIT): %m");
-				ret = -1;
-				goto out;
-			}
-
-			/* Don't loop back */
-			val = 0;
-			if (setsockopt(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP,
-						&val, sizeof(val)) < 0) {
-				error("setsockopt(IPV6_MULTICAST_LOOP): %m");
+			if (odhcpd_setsockopt(iface->router_event.uloop.fd, SOL_SOCKET, SO_BINDTODEVICE,
+						iface->ifname, strlen(iface->ifname)) < 0 ||
+			    /* Let the kernel compute our checksums */
+			    odhcpd_setsockopt_int(iface->router_event.uloop.fd, IPPROTO_RAW, IPV6_CHECKSUM, 2) < 0 ||
+			    /* This is required by RFC 4861 */
+			    odhcpd_setsockopt_int(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, 255) < 0 ||
+			    odhcpd_setsockopt_int(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_UNICAST_HOPS, 255) < 0 ||
+			    /* We need to know the source interface */
+			    odhcpd_setsockopt_int(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, 1) < 0 ||
+			    odhcpd_setsockopt_int(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, 1) < 0 ||
+			    /* Don't loop back */
+			    odhcpd_setsockopt_int(iface->router_event.uloop.fd, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, 0) < 0) {
 				ret = -1;
 				goto out;
 			}
@@ -154,9 +113,8 @@ int router_setup_interface(struct interface *iface, bool enable)
 			ICMP6_FILTER_SETBLOCKALL(&filt);
 			ICMP6_FILTER_SETPASS(ND_ROUTER_ADVERT, &filt);
 			ICMP6_FILTER_SETPASS(ND_ROUTER_SOLICIT, &filt);
-			if (setsockopt(iface->router_event.uloop.fd, IPPROTO_ICMPV6, ICMP6_FILTER,
+			if (odhcpd_setsockopt(iface->router_event.uloop.fd, IPPROTO_ICMPV6, ICMP6_FILTER,
 						&filt, sizeof(filt)) < 0) {
-				error("setsockopt(ICMP6_FILTER): %m");
 				ret = -1;
 				goto out;
 			}
@@ -191,10 +149,9 @@ int router_setup_interface(struct interface *iface, bool enable)
 			uloop_timeout_set(&iface->timer_rs, 1000);
 		}
 
-		if (setsockopt(iface->router_event.uloop.fd, IPPROTO_IPV6,
+		if (odhcpd_setsockopt(iface->router_event.uloop.fd, IPPROTO_IPV6,
 					IPV6_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) < 0) {
 			ret = -1;
-			error("setsockopt(IPV6_ADD_MEMBERSHIP): %m");
 			goto out;
 		}
 	}

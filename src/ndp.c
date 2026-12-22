@@ -152,7 +152,6 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		struct packet_mreq mreq;
 		struct icmp6_filter filt;
 		uint16_t protocol = htons(iface->master ? ETH_P_ALL : ETH_P_IPV6);
-		int val = 2;
 
 		if (write(procfd, "1\n", 2) < 0) {}
 
@@ -164,41 +163,20 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 			goto out;
 		}
 
-		if (setsockopt(iface->ndp_ping_fd, SOL_SOCKET, SO_BINDTODEVICE,
-			       iface->ifname, strlen(iface->ifname)) < 0) {
-			error("setsockopt(SO_BINDTODEVICE): %m");
-			ret = -1;
-			goto out;
-		}
-
-		if (setsockopt(iface->ndp_ping_fd, IPPROTO_RAW, IPV6_CHECKSUM,
-			       &val, sizeof(val)) < 0) {
-			error("setsockopt(IPV6_CHECKSUM): %m");
-			ret = -1;
-			goto out;
-		}
-
-		/* This is required by RFC 4861 */
-		val = 255;
-		if (setsockopt(iface->ndp_ping_fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS,
-			       &val, sizeof(val)) < 0) {
-			error("setsockopt(IPV6_MULTICAST_HOPS): %m");
-			ret = -1;
-			goto out;
-		}
-
-		if (setsockopt(iface->ndp_ping_fd, IPPROTO_IPV6, IPV6_UNICAST_HOPS,
-			       &val, sizeof(val)) < 0) {
-			error("setsockopt(IPV6_UNICAST_HOPS): %m");
+		if (odhcpd_setsockopt(iface->ndp_ping_fd, SOL_SOCKET, SO_BINDTODEVICE,
+			       iface->ifname, strlen(iface->ifname)) < 0 ||
+		    odhcpd_setsockopt_int(iface->ndp_ping_fd, IPPROTO_RAW, IPV6_CHECKSUM, 2) < 0 ||
+		    /* This is required by RFC 4861 */
+		    odhcpd_setsockopt_int(iface->ndp_ping_fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, 255) < 0 ||
+		    odhcpd_setsockopt_int(iface->ndp_ping_fd, IPPROTO_IPV6, IPV6_UNICAST_HOPS, 255) < 0) {
 			ret = -1;
 			goto out;
 		}
 
 		/* Filter all packages, we only want to send */
 		ICMP6_FILTER_SETBLOCKALL(&filt);
-		if (setsockopt(iface->ndp_ping_fd, IPPROTO_ICMPV6, ICMP6_FILTER,
+		if (odhcpd_setsockopt(iface->ndp_ping_fd, IPPROTO_ICMPV6, ICMP6_FILTER,
 			       &filt, sizeof(filt)) < 0) {
-			error("setsockopt(ICMP6_FILTER): %m");
 			ret = -1;
 			goto out;
 		}
@@ -215,9 +193,8 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		int pktt = (1 << PACKET_HOST) | (1 << PACKET_MULTICAST);
 		if (iface->master)
 			pktt |= 1 << PACKET_OUTGOING;
-		if (setsockopt(iface->ndp_event.uloop.fd, SOL_PACKET, PACKET_RECV_TYPE,
-				&pktt, sizeof(pktt)) < 0) {
-			error("setsockopt(PACKET_RECV_TYPE): %m");
+		if (odhcpd_setsockopt_int(iface->ndp_event.uloop.fd, SOL_PACKET, PACKET_RECV_TYPE,
+				pktt) < 0) {
 			ret = -1;
 			goto out;
 		}
@@ -227,9 +204,8 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		 * AF_PACKET sockets can receive packets as soon as they are
 		 * created, so make sure we don't accept anything...
 		 */
-		if (setsockopt(iface->ndp_event.uloop.fd, SOL_SOCKET, SO_ATTACH_FILTER,
+		if (odhcpd_setsockopt(iface->ndp_event.uloop.fd, SOL_SOCKET, SO_ATTACH_FILTER,
 			       &bpf_drop, sizeof(bpf_drop))) {
-			error("setsockopt(SO_ATTACH_FILTER): %m");
 			ret = -1;
 			goto out;
 		}
@@ -242,9 +218,8 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		}
 
 		/* ...until the real filter is installed */
-		if (setsockopt(iface->ndp_event.uloop.fd, SOL_SOCKET, SO_ATTACH_FILTER,
+		if (odhcpd_setsockopt(iface->ndp_event.uloop.fd, SOL_SOCKET, SO_ATTACH_FILTER,
 			       &bpf_prog, sizeof(bpf_prog))) {
-			error("setsockopt(SO_ATTACH_FILTER): %m");
 			ret = -1;
 			goto out;
 		}
@@ -265,9 +240,8 @@ int ndp_setup_interface(struct interface *iface, bool enable)
 		mreq.mr_type = PACKET_MR_ALLMULTI;
 		mreq.mr_alen = ETH_ALEN;
 
-		if (setsockopt(iface->ndp_event.uloop.fd, SOL_PACKET, PACKET_ADD_MEMBERSHIP,
+		if (odhcpd_setsockopt(iface->ndp_event.uloop.fd, SOL_PACKET, PACKET_ADD_MEMBERSHIP,
 				&mreq, sizeof(mreq)) < 0) {
-			error("setsockopt(PACKET_ADD_MEMBERSHIP): %m");
 			ret = -1;
 			goto out;
 		}

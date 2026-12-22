@@ -599,7 +599,14 @@ inline static bool ra_pio_stale(const struct ra_pio *pio)
 // Exported main functions
 int odhcpd_register(struct odhcpd_event *event);
 int odhcpd_deregister(struct odhcpd_event *event);
-void odhcpd_process(struct odhcpd_event *event);
+int odhcpd_setsockopt_named(int fd, int level, int optname, const char *optname_str,
+			    const void *optval, socklen_t optlen);
+int odhcpd_setsockopt_int_named(int fd, int level, int optname, const char *optname_str,
+				int val);
+#define odhcpd_setsockopt(fd, level, optname, optval, optlen) \
+	odhcpd_setsockopt_named(fd, level, optname, #optname, optval, optlen)
+#define odhcpd_setsockopt_int(fd, level, optname, val) \
+	odhcpd_setsockopt_int_named(fd, level, optname, #optname, val)
 
 ssize_t odhcpd_send_with_src(int socket, struct sockaddr_in6 *dest,
 		struct iovec *iov, size_t iov_len,

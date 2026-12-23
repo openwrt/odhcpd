@@ -1020,14 +1020,16 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 			memcpy(tmp, iface->dnr[i].adn, iface->dnr[i].adn_len);
 			tmp += iface->dnr[i].adn_len;
 
-			*(tmp++) = dnr_addr6_sz >> 8;
-			*(tmp++) = dnr_addr6_sz & 0xff;
-			memcpy(tmp, iface->dnr[i].addr6, dnr_addr6_sz);
-			tmp += dnr_addr6_sz;
+			if (iface->dnr[i].addr6_cnt > 0 || iface->dnr[i].svc_len > 0) {
+				*(tmp++) = dnr_addr6_sz >> 8;
+				*(tmp++) = dnr_addr6_sz & 0xff;
+				memcpy(tmp, iface->dnr[i].addr6, dnr_addr6_sz);
+				tmp += dnr_addr6_sz;
 
-			*(tmp++) = iface->dnr[i].svc_len >> 8;
-			*(tmp++) = iface->dnr[i].svc_len & 0xff;
-			memcpy(tmp, iface->dnr[i].svc, iface->dnr[i].svc_len);
+				*(tmp++) = iface->dnr[i].svc_len >> 8;
+				*(tmp++) = iface->dnr[i].svc_len & 0xff;
+				memcpy(tmp, iface->dnr[i].svc, iface->dnr[i].svc_len);
+			}
 		}
 	}
 	iov[IOV_RA_DNR].iov_base = dnrs;

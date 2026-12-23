@@ -946,6 +946,11 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 		size_t *dnr_sz = alloca(iface->dnr_cnt * sizeof(*dnr_sz));
 
 		for (unsigned i = 0; i < iface->dnr_cnt; i++) {
+			if (iface->dnr[i].addr6_cnt == 0 && iface->dnr[i].addr4_cnt > 0) {
+				dnr_sz[i] = 0;
+				continue;
+			}
+
 			dnr_sz[i] = sizeof(struct nd_opt_dnr_info) + iface->dnr[i].adn_len;
 			if (iface->dnr[i].addr6_cnt > 0 || iface->dnr[i].svc_len > 0) {
 				dnr_sz[i] += 2 + iface->dnr[i].addr6_cnt * sizeof(struct in6_addr);
@@ -955,12 +960,17 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 			dnrs_sz += dnr_sz[i];
 		}
 
-		/* dnrs are sized in multiples of 8, so each dnr should be aligned */
-		dnrs = alloca(dnrs_sz);
-		memset(dnrs, 0, dnrs_sz);
+		if (dnrs_sz > 0) {
+			/* dnrs are sized in multiples of 8, so each dnr should be aligned */
+			dnrs = alloca(dnrs_sz);
+			memset(dnrs, 0, dnrs_sz);
+		}
 
 		uint8_t *pos = (uint8_t *)dnrs;
-		for (unsigned i = 0; i < iface->dnr_cnt; pos += dnr_sz[i], i++) {
+		for (unsigned i = 0; i < iface->dnr_cnt; i++) {
+			if (dnr_sz[i] == 0)
+				continue;
+
 			struct nd_opt_dnr_info *dnr = (struct nd_opt_dnr_info *)pos;
 			size_t dnr_addr6_sz = iface->dnr[i].addr6_cnt * sizeof(struct in6_addr);
 			uint8_t *tmp = dnr->body;
@@ -987,6 +997,8 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 				*(tmp++) = iface->dnr[i].svc_len & 0xff;
 				memcpy(tmp, iface->dnr[i].svc, iface->dnr[i].svc_len);
 			}
+
+			pos += dnr_sz[i];
 		}
 	}
 	iov[IOV_RA_DNR].iov_base = dnrs;

@@ -943,7 +943,7 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	iov[IOV_RA_PREF64].iov_len = pref64_sz;
 
 	if (iface->dnr_cnt) {
-		size_t dnr_sz[iface->dnr_cnt];
+		size_t *dnr_sz = alloca(iface->dnr_cnt * sizeof(*dnr_sz));
 
 		for (unsigned i = 0; i < iface->dnr_cnt; i++) {
 			dnr_sz[i] = sizeof(struct nd_opt_dnr_info) + iface->dnr[i].adn_len;

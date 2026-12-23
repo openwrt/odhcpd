@@ -428,7 +428,7 @@ struct nd_opt_dnr_info {
 	uint32_t lifetime;
 	uint16_t adn_len;
 	uint8_t body[];
-};
+} _o_packed;
 
 struct nd_opt_capt_portal {
 	uint8_t type;

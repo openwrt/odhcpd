@@ -190,7 +190,6 @@ enum {
 	IOV_NTP_ADDR,
 	IOV_SNTP,
 	IOV_SNTP_ADDR,
-	IOV_RELAY_MSG,
 	IOV_DHCPV4O6_SERVER,
 	IOV_DNR,
 	IOV_BOOTFILE_URL,
@@ -201,6 +200,7 @@ enum {
 	IOV_CAPT_PORTAL,
 	IOV_CAPT_PORTAL_URI,
 	IOV_ADDR_REG_ENABLE,
+	IOV_RELAY_MSG, /* options after the relayed message, must be last */
 	IOV_TOTAL
 };
 

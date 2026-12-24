@@ -964,6 +964,12 @@ static int parse_dnr_str(char *str, struct interface *iface)
 			goto err;
 		}
 
+		/* RFC9463 §3.1.8 */
+		if (dnr.addr4_cnt == 0 && dnr.addr6_cnt == 0) {
+			error("SvcParam '%s' without an IP address", svc_key);
+			goto err;
+		}
+
 		svc_vals[svc_id] = svc_val ? svc_val : "";
 	}
 

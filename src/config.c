@@ -936,6 +936,10 @@ static int parse_dnr_str(char *str, struct interface *iface)
 		char *svc_key, *svc_val;
 
 		svc_key = strtok_r(svc_tok, "=", &saveptr2);
+		if (!svc_key) {
+			error("Invalid SvcParam '%s'", svc_tok);
+			goto err;
+		}
 		svc_val = strtok_r(NULL, "=", &saveptr2);
 
 		if (!strcmp(svc_key, "_lifetime")) {

@@ -1000,6 +1000,11 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 				dnr_sz[i] += 2 + iface->dnr[i].svc_len;
 			}
 			dnr_sz[i] = (dnr_sz[i] + 7) & ~7;
+			/* the len field is a uint8_t counting 8-byte units */
+			if (dnr_sz[i] > UINT8_MAX * 8) {
+				dnr_sz[i] = 0;
+				continue;
+			}
 			dnrs_sz += dnr_sz[i];
 		}
 

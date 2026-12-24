@@ -1459,7 +1459,7 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 				}
 			}
 
-			if (dnrs_len > UINT8_MAX)
+			if (dnrs_len == 0 || dnrs_len > UINT8_MAX)
 				break;
 
 			dnrs = alloca(dnrs_len);

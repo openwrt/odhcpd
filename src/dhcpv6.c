@@ -537,7 +537,7 @@ static void handle_client_request(void *addr, void *data, size_t len,
 	} ntp;
 
 	/* DNR */
-	struct dhcpv6_dnr {
+	struct _o_packed dhcpv6_dnr {
 		uint16_t type;
 		uint16_t len;
 		uint16_t priority;
@@ -668,7 +668,8 @@ static void handle_client_request(void *addr, void *data, size_t len,
 					pos += sizeof(addr6_len_be);
 					memcpy(pos, dnr->addr6, addr6_len);
 					pos += addr6_len;
-					memcpy(pos, dnr->svc, dnr->svc_len);
+					if (dnr->svc_len > 0)
+						memcpy(pos, dnr->svc, dnr->svc_len);
 					pos += dnr->svc_len;
 
 					d6dnr_len += sizeof(addr6_len_be) + addr6_len + dnr->svc_len;

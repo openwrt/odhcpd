@@ -26,6 +26,7 @@
 #include <libubox/utils.h>
 
 #include "router.h"
+#include "dns_rewrite.h"
 #include "odhcpd.h"
 #include "statefiles.h"
 
@@ -396,14 +397,6 @@ struct nd_opt_dns_server {
 	uint32_t lifetime;
 	struct in6_addr addr[];
 };
-
-struct nd_opt_search_list {
-	uint8_t type;
-	uint8_t len;
-	uint16_t reserved;
-	uint32_t lifetime;
-	uint8_t name[];
-} _o_packed;
 
 struct nd_opt_route_info {
 	uint8_t type;
@@ -1208,7 +1201,6 @@ static void forward_router_advertisement(const struct interface *iface, uint8_t 
 	struct sockaddr_in6 all_nodes;
 	struct icmpv6_opt *opt;
 	struct interface *c;
-	struct iovec iov = { .iov_base = data, .iov_len = len };
 	/* Rewrite options */
 	uint8_t *end = data + len;
 	uint8_t *mac_ptr = NULL;
@@ -1372,7 +1364,16 @@ static void forward_router_advertisement(const struct interface *iface, uint8_t 
 			}
 		}
 
+		struct iovec iov = { .iov_base = data, .iov_len = len };
+		int ret = odhcpd_rewrite_ra_dnssl(c, &iov);
+		if (ret < 0) {
+			error("Unable to rewrite RA DNSSL on %s: %s", c->name, strerror(-ret));
+			continue;
+		}
+
 		info("Forward a RA on %s", c->name);
 		odhcpd_send(c->router_event.uloop.fd, &all_nodes, &iov, 1, c);
+		if (ret > 0)
+			free(iov.iov_base);
 	}
 }

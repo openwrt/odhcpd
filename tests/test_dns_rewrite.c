@@ -1,6 +1,7 @@
 #include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
+#include <netinet/ip6.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -33,14 +34,14 @@ static void append_dns(struct iovec *ra, uint8_t type, uint32_t lifetime)
 	ra->iov_len += opt[1] * 8U;
 }
 
-static void check_ra(struct iovec input, size_t kept, uint32_t lifetime)
+static void check_ra(const struct interface *iface, struct iovec input, size_t kept, uint32_t lifetime)
 {
 	struct iovec ra = input;
 	uint8_t original[256];
 
 	assert(input.iov_len <= sizeof(original));
 	memcpy(original, input.iov_base, input.iov_len);
-	assert(odhcpd_rewrite_ra_dnssl(&local, &ra) == 1);
+	assert(odhcpd_rewrite_ra_dnssl(iface, &ra) == 1);
 	assert(ra.iov_base != input.iov_base && ra.iov_len == kept + 16);
 	assert(!memcmp(original, input.iov_base, input.iov_len));
 	assert(!memcmp(original, ra.iov_base, kept));
@@ -58,21 +59,68 @@ static void test_lifetimes(void)
 	uint8_t packet[256] = { ND_ROUTER_ADVERT };
 	struct iovec ra = { packet, sizeof(struct nd_router_advert) };
 
-	check_ra(ra, ra.iov_len, 900);
+	check_ra(&local, ra, ra.iov_len, 900);
 	append_dns(&ra, ND_OPT_RECURSIVE_DNS, 0);
-	check_ra(ra, ra.iov_len, 0);
+	check_ra(&local, ra, ra.iov_len, 0);
 	append_dns(&ra, ND_OPT_DNS_SEARCH, 0);
-	check_ra(ra, ra.iov_len - 16, 0);
+	check_ra(&local, ra, ra.iov_len - 16, 0);
 
 	ra.iov_len -= 16;
 	append_dns(&ra, ND_OPT_RECURSIVE_DNS, 600);
 	size_t kept = ra.iov_len;
-	check_ra(ra, kept, 600);
+	check_ra(&local, ra, kept, 600);
 	append_dns(&ra, ND_OPT_DNS_SEARCH, 0);
-	check_ra(ra, kept, 0);
+	check_ra(&local, ra, kept, 0);
 	append_dns(&ra, ND_OPT_DNS_SEARCH, 300);
 	append_dns(&ra, ND_OPT_DNS_SEARCH, 180);
-	check_ra(ra, kept, 300);
+	check_ra(&local, ra, kept, 300);
+}
+
+static void test_zero_router_lifetime(void)
+{
+	uint8_t packet[64] = { ND_ROUTER_ADVERT };
+	struct iovec ra = { packet, sizeof(struct nd_router_advert) };
+	struct interface iface = local;
+
+	iface.ra_lifetime = 0;
+	iface.ra_maxinterval = 120;
+	check_ra(&iface, ra, ra.iov_len, 360);
+	append_dns(&ra, ND_OPT_RECURSIVE_DNS, 0);
+	check_ra(&iface, ra, ra.iov_len, 0);
+	append_dns(&ra, ND_OPT_DNS_SEARCH, 0);
+	check_ra(&iface, ra, ra.iov_len - 16, 0);
+}
+
+static void test_relay_mtu(void)
+{
+	uint8_t packet[64] = { ND_ROUTER_ADVERT };
+	struct iovec ra = { packet, sizeof(struct nd_router_advert) };
+	struct interface iface = local;
+	uint8_t list[203 * sizeof(domains)];
+
+	for (size_t i = 0; i < sizeof(list); i += sizeof(domains))
+		memcpy(list + i, domains, sizeof(domains));
+	iface.dns_search = list;
+	iface.dns_search_len = sizeof(list);
+	append_dns(&ra, ND_OPT_DNS_SEARCH, 42);
+	append_dns(&ra, ND_OPT_DNS_SEARCH, 60);
+	struct iovec original = ra;
+
+	/* 40 IPv6 + 16 RA + 8 DNSSL + 1224 padded bytes, replacing both options. */
+	iface.if_mtu = 1288;
+	assert(odhcpd_rewrite_ra_dnssl(&iface, &ra) == 1);
+	assert(ra.iov_len + sizeof(struct ip6_hdr) == iface.if_mtu);
+	free(ra.iov_base);
+
+	ra = original;
+	iface.if_mtu--;
+	assert(!odhcpd_rewrite_ra_dnssl(&iface, &ra));
+	assert(ra.iov_base == packet && ra.iov_len == original.iov_len);
+	iface.if_mtu = 0;
+	assert(!odhcpd_rewrite_ra_dnssl(&iface, &ra));
+	iface.if_mtu = UINT32_MAX;
+	assert(!odhcpd_rewrite_ra_dnssl(&iface, &ra));
+	assert(ra.iov_base == packet && ra.iov_len == original.iov_len);
 }
 
 static void test_interleaved_options(void)
@@ -115,11 +163,12 @@ static void test_relay_targets(void)
 	assert(ra.iov_base == packet && ra.iov_len == len);
 
 	iface.dns_search_len--;
+	iface.if_mtu = 9000;
 	struct iovec other = ra;
 	assert(odhcpd_rewrite_ra_dnssl(&iface, &other) == 1);
 	assert(other.iov_len == sizeof(struct nd_router_advert) + UINT8_MAX * 8U);
 	assert(((uint8_t *)other.iov_base)[sizeof(struct nd_router_advert) + 1] == UINT8_MAX);
-	check_ra(ra, sizeof(struct nd_router_advert), 42);
+	check_ra(&local, ra, sizeof(struct nd_router_advert), 42);
 	free(other.iov_base);
 }
 
@@ -141,6 +190,8 @@ static void test_truncation(void)
 int main(void)
 {
 	test_lifetimes();
+	test_zero_router_lifetime();
+	test_relay_mtu();
 	test_interleaved_options();
 	test_relay_targets();
 	test_truncation();

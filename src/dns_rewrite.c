@@ -8,10 +8,12 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <netinet/ip6.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "dns_rewrite.h"
+#include "router.h"
 
 int odhcpd_rewrite_ra_dnssl(const struct interface *iface, struct iovec *ra)
 {
@@ -75,14 +77,27 @@ int odhcpd_rewrite_ra_dnssl(const struct interface *iface, struct iovec *ra)
 		remaining -= len;
 	}
 
+	/* RFC 6980: RAs must not be fragmented. Count only the options kept. */
+	size_t ra_len = (size_t)(write - out) + opt_len;
+	uint32_t mtu = iface->if_mtu;
+	/* The MTU can be unset or the unsigned result of a failed lookup. */
+	if (!mtu || mtu == UINT32_MAX)
+		mtu = RA_MTU_MIN;
+	if (mtu < sizeof(struct ip6_hdr) || ra_len > mtu - sizeof(struct ip6_hdr)) {
+		free(out);
+		return 0;
+	}
+
+	/* A non-default router can still advertise DNS search domains. */
+	uint32_t fallback = iface->ra_lifetime ? iface->ra_lifetime : 3 * iface->ra_maxinterval;
 	struct nd_opt_search_list *search = (void *)write;
 	memset(search, 0, opt_len);
 	search->type = ND_OPT_DNS_SEARCH;
 	search->len = opt_len / 8;
-	search->lifetime = htonl(have_dnssl ? dnssl : have_rdnss ? rdnss : iface->ra_lifetime);
+	search->lifetime = htonl(have_dnssl ? dnssl : have_rdnss ? rdnss : fallback);
 	memcpy(search->name, iface->dns_search, search_len);
 
 	ra->iov_base = out;
-	ra->iov_len = (size_t)(write - out) + opt_len;
+	ra->iov_len = ra_len;
 	return 1;
 }

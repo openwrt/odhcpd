@@ -936,6 +936,10 @@ static int parse_dnr_str(char *str, struct interface *iface)
 		char *svc_key, *svc_val;
 
 		svc_key = strtok_r(svc_tok, "=", &saveptr2);
+		if (!svc_key) {
+			error("Invalid SvcParam '%s'", svc_tok);
+			goto err;
+		}
 		svc_val = strtok_r(NULL, "=", &saveptr2);
 
 		if (!strcmp(svc_key, "_lifetime")) {
@@ -957,6 +961,12 @@ static int parse_dnr_str(char *str, struct interface *iface)
 
 		if (svc_id >= DNR_SVC_MAX) {
 			error("Invalid SvcParam '%s'", svc_key);
+			goto err;
+		}
+
+		/* RFC9463 §3.1.8 */
+		if (dnr.addr4_cnt == 0 && dnr.addr6_cnt == 0) {
+			error("SvcParam '%s' without an IP address", svc_key);
 			goto err;
 		}
 

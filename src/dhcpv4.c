@@ -1459,7 +1459,7 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 				}
 			}
 
-			if (dnrs_len > UINT8_MAX)
+			if (dnrs_len == 0 || dnrs_len > UINT8_MAX)
 				break;
 
 			dnrs = alloca(dnrs_len);
@@ -1489,7 +1489,8 @@ void dhcpv4_handle_msg(void *src_addr, void *data, size_t len,
 					*(pos++) = addr4_len;
 					memcpy(pos, dnr->addr4, addr4_len);
 					pos += addr4_len;
-					memcpy(pos, dnr->svc, dnr->svc_len);
+					if (dnr->svc_len > 0)
+						memcpy(pos, dnr->svc, dnr->svc_len);
 					pos += dnr->svc_len;
 
 					d4dnr_len += sizeof(addr4_len) + addr4_len + dnr->svc_len;

@@ -13,6 +13,7 @@
  */
 
 #include <time.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -729,36 +730,38 @@ void odhcpd_enum_addr6(struct dhcpv6_lease *lease, time_t now,
 	}
 }
 
-int odhcpd_parse_addr6_prefix(const char *str, struct in6_addr *addr, uint8_t *prefix)
+bool odhcpd_parse_addr6_prefix(const char *str, struct in6_addr *addr, uint8_t *prefix_len)
 {
-	size_t len;
-	char *delim;
+	char buf[INET6_ADDRSTRLEN];
+	const char *delim;
+	char *endptr;
+	size_t alen;
+	long plen;
 
-	*prefix = 0;
-	if (!str)
-		return -1;
-
-	len = strlen(str);
-
-	char buf[len + 1];
-	memcpy(buf, str, len);
-	buf[len] = '\0';
-
-	delim = memchr(buf, '/', len);
+	*prefix_len = 0;
+	delim = strchr(str, '/');
 	if (!delim)
-		return -1;
+		return false;
 
-	*(delim++) = '\0';
+	alen = delim - str;
+	if (alen >= sizeof(buf))
+		return false;
 
+	delim++;
+	if (!isdigit((unsigned char)*delim))
+		return false;
+
+	plen = strtol(delim, &endptr, 10);
+	if (*endptr != '\0' || plen > 128)
+		return false;
+
+	memcpy(buf, str, alen);
+	buf[alen] = '\0';
 	if (inet_pton(AF_INET6, buf, addr) != 1)
-		return -1;
+		return false;
 
-	if (sscanf(delim, "%" SCNu8, prefix) != 1 || *prefix > 128) {
-		*prefix = 0;
-		return -1;
-	}
-
-	return 0;
+	*prefix_len = plen;
+	return true;
 }
 
 bool odhcpd_hostname_valid(const char *name)

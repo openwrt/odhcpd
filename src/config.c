@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <fcntl.h>
 #include <resolv.h>
 #include <signal.h>
@@ -655,28 +656,67 @@ static void set_ntp_server_from_chrony_uci(struct uci_section *s)
 			error("Failed to store the NTP server interface %s", blobmsg_get_string(cur));
 }
 
-static uint32_t parse_leasetime(struct blob_attr *c) {
-	char *val = blobmsg_get_string(c), *endptr = NULL;
-	uint32_t time = strcmp(val, "infinite") ? (uint32_t)strtod(val, &endptr) : UINT32_MAX;
+/* Parse a time in seconds with an optional unit, or "infinite" */
+static _o_nonnull bool parse_leasetime(struct blob_attr *c, uint32_t *time)
+{
+	const char *val = blobmsg_get_string(c);
+	unsigned long long t;
+	uint32_t unit;
+	char *endptr;
 
-	if (time && endptr && endptr[0]) {
-		switch(endptr[0]) {
-			case 's': break; /* seconds */
-			case 'm': time *= 60; break; /* minutes */
-			case 'h': time *= 3600; break; /* hours */
-			case 'd': time *= 24 * 3600; break; /* days */
-			case 'w': time *= 7 * 24 * 3600; break; /* weeks */
-			default: goto err;
-		}
+	if (!strcmp(val, "infinite")) {
+		*time = UINT32_MAX;
+		return true;
 	}
 
-	if (time < 60)
-		time = 60;
+	if (!isdigit((unsigned char)*val))
+		return false;
 
-	return time;
+	t = strtoull(val, &endptr, 10);
+	switch (*endptr) {
+	case '\0':
+	case 's':
+		unit = 1;
+		break;
+	case 'm':
+		unit = 60;
+		break;
+	case 'h':
+		unit = 60 * 60;
+		break;
+	case 'd':
+		unit = 24 * 60 * 60;
+		break;
+	case 'w':
+		unit = 7 * 24 * 60 * 60;
+		break;
+	default:
+		return false;
+	}
 
-err:
-	return 0;
+	if ((*endptr && endptr[1]) || t > UINT32_MAX / unit)
+		return false;
+
+	*time = max(t * unit, 60);
+	return true;
+}
+
+/* Parse a host ID of 1 to 16 hex digits */
+static _o_nonnull bool parse_hostid(const char *val, uint64_t *hostid)
+{
+	size_t len;
+
+	/* Skip an optional "0x" prefix */
+	if (!strncmp(val, "0x", 2))
+		val += 2;
+
+	len = strspn(val, "0123456789abcdefABCDEF");
+
+	if (!len || val[len] || len > 2 * sizeof(*hostid))
+		return false;
+
+	*hostid = strtoull(val, NULL, 16);
+	return true;
 }
 
 static void free_lease_cfg(struct lease_cfg *lease_cfg)
@@ -739,6 +779,16 @@ static int cmp_iface_name(const void *a, const void *b)
 	return strcmp(*(char * const *)a, *(char * const *)b);
 }
 
+/* Log an invalid option of a host section */
+static void log_invalid_host_attr(struct blob_attr **tb, const char *uci_section, int attr)
+{
+	const char *host = tb[LEASE_CFG_ATTR_NAME] ?
+		blobmsg_get_string(tb[LEASE_CFG_ATTR_NAME]) : uci_section;
+
+	error("Invalid %s value configured for host '%s'",
+	      lease_cfg_attrs[attr].name, host ? host : "");
+}
+
 int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_section)
 {
 	struct blob_attr *tb[LEASE_CFG_ATTR_MAX], *c;
@@ -756,14 +806,18 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 
 	if ((c = tb[LEASE_CFG_ATTR_MAC])) {
 		mac_count = blobmsg_check_array_len(c, BLOBMSG_TYPE_STRING, blob_raw_len(c));
-		if (mac_count < 0)
+		if (mac_count < 0) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_MAC);
 			goto err;
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_DUID])) {
 		duid_count = blobmsg_check_array_len(c, BLOBMSG_TYPE_STRING, blob_raw_len(c));
-		if (duid_count < 0)
+		if (duid_count < 0) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_DUID);
 			goto err;
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_INTERFACE])) {
@@ -771,12 +825,16 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		size_t rem;
 
 		iface_count = blobmsg_check_array_len(c, BLOBMSG_TYPE_STRING, blob_raw_len(c));
-		if (iface_count < 0)
+		if (iface_count < 0) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_INTERFACE);
 			goto err;
+		}
 
 		blobmsg_for_each_attr(cur, c, rem) {
-			if (!*blobmsg_get_string(cur))
+			if (!*blobmsg_get_string(cur)) {
+				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_INTERFACE);
 				goto err;
+			}
 
 			names_buf_len += strlen(blobmsg_get_string(cur)) + 1;
 		}
@@ -798,9 +856,12 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		lease_cfg->mac_count = mac_count;
 		lease_cfg->macs = macs;
 
-		blobmsg_for_each_attr(cur, c, rem)
-			if (!ether_aton_r(blobmsg_get_string(cur), &lease_cfg->macs[i++]))
+		blobmsg_for_each_attr(cur, c, rem) {
+			if (!ether_aton_r(blobmsg_get_string(cur), &lease_cfg->macs[i++])) {
+				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_MAC);
 				goto err;
+			}
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_DUID])) {
@@ -811,9 +872,12 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		lease_cfg->duid_count = duid_count;
 		lease_cfg->duids = duids;
 
-		blobmsg_for_each_attr(cur, c, rem)
-			if (!parse_duid(&duids[i++], cur))
+		blobmsg_for_each_attr(cur, c, rem) {
+			if (!parse_duid(&duids[i++], cur)) {
+				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_DUID);
 				goto err;
+			}
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_INTERFACE])) {
@@ -833,13 +897,17 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		qsort(iface_names, iface_count, sizeof(*iface_names), cmp_iface_name);
 	}
 
+	/* Keep a host section without a hostname, reject it over ubus */
 	if ((c = tb[LEASE_CFG_ATTR_NAME])) {
-		if (!odhcpd_hostname_valid(blobmsg_get_string(c)))
-			goto err;
-
-		lease_cfg->hostname = strdup(blobmsg_get_string(c));
-		if (!lease_cfg->hostname)
-			goto err;
+		if (!odhcpd_hostname_valid(blobmsg_get_string(c))) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_NAME);
+			if (!uci_section)
+				goto err;
+		} else {
+			lease_cfg->hostname = strdup(blobmsg_get_string(c));
+			if (!lease_cfg->hostname)
+				goto err;
+		}
 	}
 
 	if (uci_section) {
@@ -853,8 +921,10 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 
 		if (!strcmp(ip, "ignore"))
 			lease_cfg->ignore4 = true;
-		else if (inet_pton(AF_INET, blobmsg_get_string(c), &lease_cfg->ipv4) != 1)
+		else if (inet_pton(AF_INET, blobmsg_get_string(c), &lease_cfg->ipv4) != 1) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_IPV4);
 			goto err;
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_HOSTID])) {
@@ -862,23 +932,20 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 
 		if (!strcmp(iid, "ignore")) {
 			lease_cfg->ignore6 = true;
-		} else {
-			errno = 0;
-			lease_cfg->hostid = strtoull(blobmsg_get_string(c), NULL, 16);
-			if (errno)
-				goto err;
+		} else if (!parse_hostid(iid, &lease_cfg->hostid)) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_HOSTID);
+			goto err;
 		}
 	} else {
 		uint32_t i4a = ntohl(lease_cfg->ipv4.s_addr) & 0xff;
 		lease_cfg->hostid = ((i4a / 100) << 8) | (((i4a % 100) / 10) << 4) | (i4a % 10);
 	}
 
-	if ((c = tb[LEASE_CFG_ATTR_LEASETIME])) {
-		uint32_t time = parse_leasetime(c);
-		if (time == 0)
+	/* Keep a host section with the interface's lease time, reject it over ubus */
+	if ((c = tb[LEASE_CFG_ATTR_LEASETIME]) && !parse_leasetime(c, &lease_cfg->leasetime)) {
+		log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_LEASETIME);
+		if (!uci_section)
 			goto err;
-
-		lease_cfg->leasetime = time;
 	}
 
 	INIT_LIST_HEAD(&lease_cfg->dhcpv6_leases);
@@ -1249,6 +1316,34 @@ err:
 	return -1;
 }
 
+/* NAT64 prefix lengths by Prefix Length Code, RFC 8781 sec. 4 */
+static const uint8_t pref64_lengths[] = { 96, 64, 56, 48, 40, 32 };
+
+/* Parse the NAT64 prefix for the PREF64 option */
+static _o_nonnull bool parse_pref64(const char *str, struct interface *iface)
+{
+	struct in6_addr addr;
+	uint8_t len, plc;
+
+	iface->pref64_length = 0;
+	if (!odhcpd_parse_addr6_prefix(str, &addr, &len))
+		return false;
+
+	for (plc = 0; plc < ARRAY_SIZE(pref64_lengths); plc++) {
+		if (pref64_lengths[plc] == len)
+			break;
+	}
+
+	if (plc == ARRAY_SIZE(pref64_lengths))
+		return false;
+
+	memset(iface->pref64_prefix, 0, sizeof(iface->pref64_prefix));
+	odhcpd_bmemcpy(iface->pref64_prefix, &addr, len);
+	iface->pref64_plc = plc;
+	iface->pref64_length = len;
+	return true;
+}
+
 static int avl_ipv4_cmp(const void *k1, const void *k2, _o_unused void *ptr)
 {
 	return memcmp(k1, k2, sizeof(struct in_addr));
@@ -1257,11 +1352,7 @@ static int avl_ipv4_cmp(const void *k1, const void *k2, _o_unused void *ptr)
 static void parse_iface_leasetime(struct blob_attr *c, const struct interface *iface,
 				  const char *attr_name, uint32_t *dst)
 {
-	uint32_t time = parse_leasetime(c);
-
-	if (time > 0)
-		*dst = time;
-	else
+	if (!parse_leasetime(c, dst))
 		error("Invalid %s value configured for interface '%s'", attr_name, iface->name);
 }
 
@@ -1752,50 +1843,9 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 		}
 	}
 
-	if ((c = tb[IFACE_ATTR_RA_PREF64])) {
-		struct in6_addr addr;
-
-		odhcpd_parse_addr6_prefix(blobmsg_get_string(c),
-					  &addr, &iface->pref64_length);
-
-		iface->pref64_prefix[0] = addr.s6_addr32[0];
-		switch (iface->pref64_length) {
-		case 96:
-			iface->pref64_plc = 0;
-			iface->pref64_prefix[1] = addr.s6_addr32[1];
-			iface->pref64_prefix[2] = addr.s6_addr32[2];
-			break;
-		case 64:
-			iface->pref64_plc = 1;
-			iface->pref64_prefix[1] = addr.s6_addr32[1];
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 56:
-			iface->pref64_plc = 2;
-			iface->pref64_prefix[1] = addr.s6_addr32[1] & htonl(0xffffff00);
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 48:
-			iface->pref64_plc = 3;
-			iface->pref64_prefix[1] = addr.s6_addr32[1] & htonl(0xffff0000);
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 40:
-			iface->pref64_plc = 4;
-			iface->pref64_prefix[1] = addr.s6_addr32[1] & htonl(0xff000000);
-			iface->pref64_prefix[2] = 0;
-			break;
-		case 32:
-			iface->pref64_plc = 5;
-			iface->pref64_prefix[1] = 0;
-			iface->pref64_prefix[2] = 0;
-			break;
-		default:
-			warn("Invalid PREF64 prefix size (%d), ignoring ra_pref64 option!",
-			     iface->pref64_length);
-			iface->pref64_length = 0;
-		}
-	}
+	if ((c = tb[IFACE_ATTR_RA_PREF64]) && !parse_pref64(blobmsg_get_string(c), iface))
+		error("Invalid %s value configured for interface '%s'",
+		      iface_attrs[IFACE_ATTR_RA_PREF64].name, iface->name);
 
 	if ((c = tb[IFACE_ATTR_IPV6_ONLY_PREFERRED])) {
 		uint32_t v6only_wait = blobmsg_get_u32(c);
@@ -1833,10 +1883,13 @@ int config_parse_interface(void *data, size_t len, const char *name, bool overwr
 	if ((c = tb[IFACE_ATTR_NDP_FROM_LINK_LOCAL]))
 		iface->ndp_from_link_local = blobmsg_get_bool(c);
 
-	if ((c = tb[IFACE_ATTR_PREFIX_FILTER]))
-		odhcpd_parse_addr6_prefix(blobmsg_get_string(c),
-					  &iface->pio_filter_addr,
-					  &iface->pio_filter_length);
+	if ((c = tb[IFACE_ATTR_PREFIX_FILTER]) &&
+	    !odhcpd_parse_addr6_prefix(blobmsg_get_string(c),
+				       &iface->pio_filter_addr,
+				       &iface->pio_filter_length)) {
+		error("Invalid %s value configured for interface '%s'",
+		      iface_attrs[IFACE_ATTR_PREFIX_FILTER].name, iface->name);
+	}
 
 	if (overwrite && (c = tb[IFACE_ATTR_DHCPV6_RELAY_SERVERS])) {
 		struct blob_attr *cur;

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.21)
 cmake_policy(SET CMP0015 NEW)
 
 
@@ -21,7 +21,7 @@ target_sources(${PROJECT_NAME} PRIVATE
 
 
 # Compiler Options
-set_target_properties(${PROJECT_NAME} PROPERTIES C_STANDARD 11)
+set_target_properties(${PROJECT_NAME} PROPERTIES C_STANDARD 23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE _GNU_SOURCE)
 target_compile_options(${PROJECT_NAME} PRIVATE -g3)
 target_compile_options(${PROJECT_NAME} PRIVATE -Os)

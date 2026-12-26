@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.21)
 cmake_policy(SET CMP0015 NEW)
 
 
@@ -21,7 +21,7 @@ target_sources(${PROJECT_NAME} PRIVATE
 
 
 # Compiler Options
-set_target_properties(${PROJECT_NAME} PROPERTIES C_STANDARD 11)
+set_target_properties(${PROJECT_NAME} PROPERTIES C_STANDARD 23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE _GNU_SOURCE)
 target_compile_options(${PROJECT_NAME} PRIVATE -g3)
 target_compile_options(${PROJECT_NAME} PRIVATE -Os)
@@ -32,11 +32,15 @@ target_compile_options(${PROJECT_NAME} PRIVATE -Werror=implicit-function-declara
 target_compile_options(${PROJECT_NAME} PRIVATE -Wformat)
 target_compile_options(${PROJECT_NAME} PRIVATE -Werror=format-security)
 target_compile_options(${PROJECT_NAME} PRIVATE -Werror=format-nonliteral)
-target_compile_options(${PROJECT_NAME} PRIVATE -Wimplicit-fallthrough=5)
-target_compile_options(${PROJECT_NAME} PRIVATE -Wno-shadow=compatible-local)
 target_compile_options(${PROJECT_NAME} PRIVATE -Wno-unused-parameter)
 target_compile_options(${PROJECT_NAME} PRIVATE -Wmissing-declarations)
-target_compile_options(${PROJECT_NAME} PRIVATE -Wshadow=local)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+	target_compile_options(${PROJECT_NAME} PRIVATE -Wimplicit-fallthrough=5)
+	target_compile_options(${PROJECT_NAME} PRIVATE -Wno-shadow=compatible-local)
+	target_compile_options(${PROJECT_NAME} PRIVATE -Wshadow=local)
+else()
+	target_compile_options(${PROJECT_NAME} PRIVATE -Wimplicit-fallthrough)
+endif()
 
 
 # Libraries

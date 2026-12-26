@@ -292,12 +292,12 @@ ssize_t odhcpd_send(int socket, struct sockaddr_in6 *dest,
 }
 
 
-int odhcpd_get_interface_linklocal_addr(struct interface *iface, struct in6_addr *addr)
+bool odhcpd_get_interface_linklocal_addr(struct interface *iface, struct in6_addr *addr)
 {
 	/* Return cached address if valid */
 	if (iface->cached_linklocal_valid) {
 		*addr = iface->cached_linklocal_addr;
-		return 0;
+		return true;
 	}
 
 	/* First try to get link-local address from interface addresses */
@@ -307,7 +307,7 @@ int odhcpd_get_interface_linklocal_addr(struct interface *iface, struct in6_addr
 			/* Cache the result for future use */
 			iface->cached_linklocal_addr = *addr;
 			iface->cached_linklocal_valid = true;
-			return 0;
+			return true;
 		}
 	}
 
@@ -329,12 +329,12 @@ int odhcpd_get_interface_linklocal_addr(struct interface *iface, struct in6_addr
 			iface->cached_linklocal_addr = *addr;
 			iface->cached_linklocal_valid = true;
 			close(sock);
-			return 0;
+			return true;
 		}
 		close(sock);
 	}
 
-	return -1;
+	return false;
 }
 
 /* Try to send with link-local source address for RFC 4861 compliance and macOS compatibility.
@@ -346,7 +346,7 @@ ssize_t odhcpd_try_send_with_src(int socket, struct sockaddr_in6 *dest,
 {
 	struct in6_addr src_addr;
 
-	if (iface->ndp_from_link_local && odhcpd_get_interface_linklocal_addr(iface, &src_addr) == 0) {
+	if (iface->ndp_from_link_local && odhcpd_get_interface_linklocal_addr(iface, &src_addr)) {
 		return odhcpd_send_with_src(socket, dest, iov, iov_len, iface, &src_addr);
 	} else {
 		/* Fall back to default behavior if no link-local address is available or flag is disabled */
@@ -361,13 +361,13 @@ ssize_t odhcpd_try_send_with_src(int socket, struct sockaddr_in6 *dest,
  * - use an IPv6 ULA address if the already selected IPv6 address is not an ULA address
  * - use the IPv6 address with the longest preferred lifetime
  */
-int odhcpd_get_interface_dns_addr6(struct interface *iface, struct in6_addr *dns_addr6)
+bool odhcpd_get_interface_dns_addr6(struct interface *iface, struct in6_addr *dns_addr6)
 {
 	time_t now = odhcpd_time();
 	ssize_t m = -1;
 
 	if (!iface->dns_service)
-		return -1;
+		return false;
 
 	for (size_t i = 0; i < iface->addr6_len; ++i) {
 		if (iface->addr6[i].valid_lt <= (uint32_t)now)
@@ -396,7 +396,7 @@ int odhcpd_get_interface_dns_addr6(struct interface *iface, struct in6_addr *dns
 
 	if (m >= 0) {
 		*dns_addr6 = iface->addr6[m].addr.in6;
-		return 0;
+		return true;
 	}
 
 	return odhcpd_get_interface_linklocal_addr(iface, dns_addr6);

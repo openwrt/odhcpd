@@ -882,7 +882,7 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 		if (iface->dns_addrs6_cnt > 0) {
 			dns_addrs6 = iface->dns_addrs6;
 			dns_addrs6_cnt = iface->dns_addrs6_cnt;
-		} else if (!odhcpd_get_interface_dns_addr6(iface, &dns_addr6)) {
+		} else if (odhcpd_get_interface_dns_addr6(iface, &dns_addr6)) {
 			dns_addrs6 = &dns_addr6;
 			dns_addrs6_cnt = 1;
 		}
@@ -1306,7 +1306,7 @@ static void forward_router_advertisement(const struct interface *iface, uint8_t 
 			size_t rewrite_cnt = c->dns_addrs6_cnt;
 
 			if (rewrite_cnt == 0) {
-				if (odhcpd_get_interface_dns_addr6(c, &addr))
+				if (!odhcpd_get_interface_dns_addr6(c, &addr))
 					continue; /* Unable to comply */
 
 				rewrite = &addr;

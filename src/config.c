@@ -788,14 +788,18 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 
 	if ((c = tb[LEASE_CFG_ATTR_MAC])) {
 		mac_count = blobmsg_check_array_len(c, BLOBMSG_TYPE_STRING, blob_raw_len(c));
-		if (mac_count < 0)
+		if (mac_count < 0) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_MAC);
 			goto err;
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_DUID])) {
 		duid_count = blobmsg_check_array_len(c, BLOBMSG_TYPE_STRING, blob_raw_len(c));
-		if (duid_count < 0)
+		if (duid_count < 0) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_DUID);
 			goto err;
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_INTERFACE])) {
@@ -803,12 +807,16 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		size_t rem;
 
 		iface_count = blobmsg_check_array_len(c, BLOBMSG_TYPE_STRING, blob_raw_len(c));
-		if (iface_count < 0)
+		if (iface_count < 0) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_INTERFACE);
 			goto err;
+		}
 
 		blobmsg_for_each_attr(cur, c, rem) {
-			if (!*blobmsg_get_string(cur))
+			if (!*blobmsg_get_string(cur)) {
+				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_INTERFACE);
 				goto err;
+			}
 
 			names_buf_len += strlen(blobmsg_get_string(cur)) + 1;
 		}
@@ -830,9 +838,12 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		lease_cfg->mac_count = mac_count;
 		lease_cfg->macs = macs;
 
-		blobmsg_for_each_attr(cur, c, rem)
-			if (!ether_aton_r(blobmsg_get_string(cur), &lease_cfg->macs[i++]))
+		blobmsg_for_each_attr(cur, c, rem) {
+			if (!ether_aton_r(blobmsg_get_string(cur), &lease_cfg->macs[i++])) {
+				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_MAC);
 				goto err;
+			}
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_DUID])) {
@@ -843,9 +854,12 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		lease_cfg->duid_count = duid_count;
 		lease_cfg->duids = duids;
 
-		blobmsg_for_each_attr(cur, c, rem)
-			if (!parse_duid(&duids[i++], cur))
+		blobmsg_for_each_attr(cur, c, rem) {
+			if (!parse_duid(&duids[i++], cur)) {
+				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_DUID);
 				goto err;
+			}
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_INTERFACE])) {
@@ -865,13 +879,17 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		qsort(iface_names, iface_count, sizeof(*iface_names), cmp_iface_name);
 	}
 
+	/* Keep a host section without a hostname, reject it over ubus */
 	if ((c = tb[LEASE_CFG_ATTR_NAME])) {
-		if (!odhcpd_hostname_valid(blobmsg_get_string(c)))
-			goto err;
-
-		lease_cfg->hostname = strdup(blobmsg_get_string(c));
-		if (!lease_cfg->hostname)
-			goto err;
+		if (!odhcpd_hostname_valid(blobmsg_get_string(c))) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_NAME);
+			if (!uci_section)
+				goto err;
+		} else {
+			lease_cfg->hostname = strdup(blobmsg_get_string(c));
+			if (!lease_cfg->hostname)
+				goto err;
+		}
 	}
 
 	if (uci_section) {
@@ -885,8 +903,10 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 
 		if (!strcmp(ip, "ignore"))
 			lease_cfg->ignore4 = true;
-		else if (inet_pton(AF_INET, blobmsg_get_string(c), &lease_cfg->ipv4) != 1)
+		else if (inet_pton(AF_INET, blobmsg_get_string(c), &lease_cfg->ipv4) != 1) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_IPV4);
 			goto err;
+		}
 	}
 
 	if ((c = tb[LEASE_CFG_ATTR_HOSTID])) {
@@ -897,8 +917,10 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 		} else {
 			errno = 0;
 			lease_cfg->hostid = strtoull(blobmsg_get_string(c), NULL, 16);
-			if (errno)
+			if (errno) {
+				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_HOSTID);
 				goto err;
+			}
 		}
 	} else {
 		uint32_t i4a = ntohl(lease_cfg->ipv4.s_addr) & 0xff;

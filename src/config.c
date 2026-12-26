@@ -701,6 +701,24 @@ static _o_nonnull bool parse_leasetime(struct blob_attr *c, uint32_t *time)
 	return true;
 }
 
+/* Parse a host ID of 1 to 16 hex digits */
+static _o_nonnull bool parse_hostid(const char *val, uint64_t *hostid)
+{
+	size_t len;
+
+	/* Skip an optional "0x" prefix */
+	if (!strncmp(val, "0x", 2))
+		val += 2;
+
+	len = strspn(val, "0123456789abcdefABCDEF");
+
+	if (!len || val[len] || len > 2 * sizeof(*hostid))
+		return false;
+
+	*hostid = strtoull(val, NULL, 16);
+	return true;
+}
+
 static void free_lease_cfg(struct lease_cfg *lease_cfg)
 {
 	if (!lease_cfg)
@@ -914,13 +932,9 @@ int config_set_lease_cfg_from_blobmsg(struct blob_attr *ba, const char *uci_sect
 
 		if (!strcmp(iid, "ignore")) {
 			lease_cfg->ignore6 = true;
-		} else {
-			errno = 0;
-			lease_cfg->hostid = strtoull(blobmsg_get_string(c), NULL, 16);
-			if (errno) {
-				log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_HOSTID);
-				goto err;
-			}
+		} else if (!parse_hostid(iid, &lease_cfg->hostid)) {
+			log_invalid_host_attr(tb, uci_section, LEASE_CFG_ATTR_HOSTID);
+			goto err;
 		}
 	} else {
 		uint32_t i4a = ntohl(lease_cfg->ipv4.s_addr) & 0xff;

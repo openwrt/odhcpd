@@ -630,6 +630,8 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	int msecs, hlim = iface->ra_hoplimit;
 	bool default_route = false;
 	bool valid_prefix = false;
+	/* Withdraw what the RAs announced */
+	bool withdraw = goodbye == RA_GOODBYE_STOP;
 	char buf[INET6_ADDRSTRLEN];
 
 	router_clear_expired_ra_pio(now, iface);
@@ -675,7 +677,7 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	/* Leave out the MTU option, the last one in adv, when the MTU is unknown */
 	iov[IOV_RA_ADV].iov_len = iface->ra_mtu ? sizeof(adv) : offsetof(struct adv_msg, mtu);
 
-	valid_addr_cnt = (goodbye == RA_GOODBYE_STOP ? 0 : iface->addr6_len);
+	valid_addr_cnt = withdraw ? 0 : iface->addr6_len;
 
 	// check ra_default
 	if (iface->default_router) {
@@ -887,6 +889,10 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	if (!highest_found_lifetime)
 		highest_found_lifetime = opt_lifetime;
 
+	/* A lifetime of 0 withdraws the DNS options and PREF64 */
+	if (withdraw)
+		opt_lifetime = highest_found_lifetime = 0;
+
 	if (!iface->have_link_local) {
 		notice("Skip sending a RA on %s as no link local address is available", iface->name);
 		goto out;
@@ -1003,7 +1009,7 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 			dnr->type = ND_OPT_DNR;
 			dnr->len = dnr_sz[i] / 8;
 			dnr->priority = htons(iface->dnr[i].priority);
-			if (iface->dnr[i].lifetime_set)
+			if (iface->dnr[i].lifetime_set && !withdraw)
 				dnr->lifetime = htonl(iface->dnr[i].lifetime);
 			else
 				dnr->lifetime = htonl(highest_found_lifetime);

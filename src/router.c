@@ -892,7 +892,10 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 		goto out;
 	}
 
-	if (default_route && valid_prefix) {
+	if (goodbye != RA_GOODBYE_NONE) {
+		/* Stop being a default router (RFC 4861 section 6.2.5) */
+		adv.h.nd_ra_router_lifetime = 0;
+	} else if (default_route && valid_prefix) {
 		adv.h.nd_ra_router_lifetime = htons(ra_lifetime < UINT16_MAX ? ra_lifetime : UINT16_MAX);
 	} else {
 		adv.h.nd_ra_router_lifetime = 0;

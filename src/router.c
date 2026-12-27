@@ -657,7 +657,8 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	adv.mtu.nd_opt_mtu_mtu = htonl(iface->ra_mtu);
 
 	iov[IOV_RA_ADV].iov_base = &adv;
-	iov[IOV_RA_ADV].iov_len = sizeof(adv);
+	/* Leave out the MTU option, the last one in adv, when the MTU is unknown */
+	iov[IOV_RA_ADV].iov_len = iface->ra_mtu ? sizeof(adv) : offsetof(struct adv_msg, mtu);
 
 	valid_addr_cnt = (iface->timer_rs.cb /* if not shutdown */ ? iface->addr6_len : 0);
 

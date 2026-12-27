@@ -419,6 +419,7 @@ struct interface {
 	// IPv6 runtime data
 	struct odhcpd_ipaddr *addr6;
 	size_t addr6_len;
+	bool send_failed;		// the last RA or NDP send failed
 
 	// RA runtime data
 	struct odhcpd_event router_event;

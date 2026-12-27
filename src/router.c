@@ -30,12 +30,20 @@
 #include "statefiles.h"
 
 
+/* Why an RA is a goodbye RA */
+enum ra_goodbye {
+	RA_GOODBYE_NONE,	/* a normal RA */
+	RA_GOODBYE_STOP,	/* RAs stop on the link */
+};
+
 static void forward_router_solicitation(const struct interface *iface);
 static void forward_router_advertisement(const struct interface *iface, uint8_t *data, size_t len);
 
 static void handle_icmpv6(void *addr, void *data, size_t len,
 		struct interface *iface, void *dest);
 static void trigger_router_advert(struct uloop_timeout *event);
+static int send_router_advert(struct interface *iface, const struct in6_addr *from,
+		enum ra_goodbye goodbye);
 static void router_netevent_cb(unsigned long event, struct netevent_handler_info *info);
 
 static struct netevent_handler router_netevent_handler = { .cb = router_netevent_cb, };
@@ -71,6 +79,18 @@ static enum ra_role router_ra_role(const struct interface *iface)
 }
 
 
+/* Stop the periodic RAs and send a goodbye RA */
+static void router_send_goodbye(struct interface *iface, enum ra_goodbye goodbye)
+{
+	uloop_timeout_cancel(&iface->timer_rs);
+	iface->timer_rs.cb = NULL;
+
+	/* Use the saved role, a reload clears iface->master before closing */
+	if (iface->ra_role != RA_ROLE_NONE)
+		send_router_advert(iface, NULL, goodbye);
+}
+
+
 int router_setup_interface(struct interface *iface, bool enable)
 {
 	int ret = 0;
@@ -79,13 +99,7 @@ int router_setup_interface(struct interface *iface, bool enable)
 
 
 	if (!enable && iface->router_event.uloop.fd >= 0) {
-		/* Use the saved role, a reload clears iface->master before closing */
-		if (iface->ra_role != RA_ROLE_NONE) {
-			uloop_timeout_cancel(&iface->timer_rs);
-			iface->timer_rs.cb = NULL;
-
-			trigger_router_advert(&iface->timer_rs);
-		}
+		router_send_goodbye(iface, RA_GOODBYE_STOP);
 
 		uloop_fd_delete(&iface->router_event.uloop);
 		close(iface->router_event.uloop.fd);
@@ -585,7 +599,8 @@ router_stale_ra_pio(struct interface *iface, const struct in6_addr *addr,
 }
 
 /* Router Advert server mode */
-static int send_router_advert(struct interface *iface, const struct in6_addr *from)
+static int send_router_advert(struct interface *iface, const struct in6_addr *from,
+		enum ra_goodbye goodbye)
 {
 	time_t now = odhcpd_time();
 	struct odhcpd_ipaddr *addrs = NULL;
@@ -660,7 +675,7 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	/* Leave out the MTU option, the last one in adv, when the MTU is unknown */
 	iov[IOV_RA_ADV].iov_len = iface->ra_mtu ? sizeof(adv) : offsetof(struct adv_msg, mtu);
 
-	valid_addr_cnt = (iface->timer_rs.cb /* if not shutdown */ ? iface->addr6_len : 0);
+	valid_addr_cnt = (goodbye == RA_GOODBYE_STOP ? 0 : iface->addr6_len);
 
 	// check ra_default
 	if (iface->default_router) {
@@ -1118,11 +1133,9 @@ out:
 static void trigger_router_advert(struct uloop_timeout *event)
 {
 	struct interface *iface = container_of(event, struct interface, timer_rs);
-	int msecs = send_router_advert(iface, NULL);
+	int msecs = send_router_advert(iface, NULL, RA_GOODBYE_NONE);
 
-	/* Rearm timer if not shut down */
-	if (event->cb)
-		uloop_timeout_set(event, msecs);
+	uloop_timeout_set(event, msecs);
 }
 
 
@@ -1138,7 +1151,7 @@ static void handle_icmpv6(void *addr, void *data, size_t len,
 
 	if ((iface->ra == MODE_SERVER && !iface->master)) { /* Server mode */
 		if (hdr->icmp6_type == ND_ROUTER_SOLICIT)
-			send_router_advert(iface, &from->sin6_addr);
+			send_router_advert(iface, &from->sin6_addr, RA_GOODBYE_NONE);
 	} else if (iface->ra == MODE_RELAY) { /* Relay mode */
 		if (hdr->icmp6_type == ND_ROUTER_SOLICIT && !iface->master) {
 			struct interface *c;

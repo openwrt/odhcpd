@@ -190,6 +190,12 @@ enum odhcpd_mode {
 	MODE_HYBRID
 };
 
+enum ra_role {
+	RA_ROLE_NONE,		// no RAs sent, e.g. on a relay master
+	RA_ROLE_SERVER,		// own RAs
+	RA_ROLE_RELAY,		// RAs relayed from the master
+};
+
 
 enum odhcpd_assignment_flags {
 	OAF_DHCPV6_NA		= (1 << 0),
@@ -420,6 +426,7 @@ struct interface {
 	struct odhcpd_event router_event;
 	struct uloop_timeout timer_rs;
 	uint32_t ra_sent;
+	enum ra_role ra_role;		// role the RA socket was set up for
 
 	// DHCPv6 runtime data
 	struct odhcpd_event dhcpv6_event;

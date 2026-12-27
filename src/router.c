@@ -61,6 +61,16 @@ int router_init(void)
 }
 
 
+/* Return the RA role the current config gives the interface */
+static enum ra_role router_ra_role(const struct interface *iface)
+{
+	if (iface->ra == MODE_SERVER)
+		return RA_ROLE_SERVER;
+
+	return iface->master ? RA_ROLE_NONE : RA_ROLE_RELAY;
+}
+
+
 int router_setup_interface(struct interface *iface, bool enable)
 {
 	int ret = 0;
@@ -69,7 +79,8 @@ int router_setup_interface(struct interface *iface, bool enable)
 
 
 	if (!enable && iface->router_event.uloop.fd >= 0) {
-		if (!iface->master) {
+		/* Use the saved role, a reload clears iface->master before closing */
+		if (iface->ra_role != RA_ROLE_NONE) {
 			uloop_timeout_cancel(&iface->timer_rs);
 			iface->timer_rs.cb = NULL;
 
@@ -79,6 +90,7 @@ int router_setup_interface(struct interface *iface, bool enable)
 		uloop_fd_delete(&iface->router_event.uloop);
 		close(iface->router_event.uloop.fd);
 		iface->router_event.uloop.fd = -1;
+		iface->ra_role = RA_ROLE_NONE;
 	} else if (enable) {
 		struct icmp6_filter filt;
 		struct ipv6_mreq mreq;
@@ -137,6 +149,8 @@ int router_setup_interface(struct interface *iface, bool enable)
 				   &mreq, sizeof(mreq));
 		}
 
+		iface->ra_role = router_ra_role(iface);
+
 		memset(&mreq, 0, sizeof(mreq));
 		mreq.ipv6mr_interface = iface->ifindex;
 		inet_pton(AF_INET6, ALL_IPV6_ROUTERS, &mreq.ipv6mr_multiaddr);
@@ -162,6 +176,7 @@ out:
 
 		close(iface->router_event.uloop.fd);
 		iface->router_event.uloop.fd = -1;
+		iface->ra_role = RA_ROLE_NONE;
 	}
 
 	return ret;
@@ -181,6 +196,7 @@ static void router_netevent_cb(unsigned long event, struct netevent_handler_info
 
 			close(iface->router_event.uloop.fd);
 			iface->router_event.uloop.fd = -1;
+			iface->ra_role = RA_ROLE_NONE;
 		}
 		break;
 	case NETEV_ROUTE6_ADD:

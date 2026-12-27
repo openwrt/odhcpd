@@ -34,6 +34,7 @@
 enum ra_goodbye {
 	RA_GOODBYE_NONE,	/* a normal RA */
 	RA_GOODBYE_STOP,	/* RAs stop on the link */
+	RA_GOODBYE_EXIT,	/* odhcpd exits */
 };
 
 static void forward_router_solicitation(const struct interface *iface);
@@ -630,8 +631,9 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	int msecs, hlim = iface->ra_hoplimit;
 	bool default_route = false;
 	bool valid_prefix = false;
-	/* Withdraw what the RAs announced */
-	bool withdraw = goodbye == RA_GOODBYE_STOP;
+	/* Withdraw what the RAs announced, which a server keeps when odhcpd exits */
+	bool withdraw = goodbye == RA_GOODBYE_STOP ||
+			(goodbye == RA_GOODBYE_EXIT && iface->ra_role != RA_ROLE_SERVER);
 	char buf[INET6_ADDRSTRLEN];
 
 	router_clear_expired_ra_pio(now, iface);
@@ -1145,6 +1147,18 @@ static void trigger_router_advert(struct uloop_timeout *event)
 	int msecs = send_router_advert(iface, NULL, RA_GOODBYE_NONE);
 
 	uloop_timeout_set(event, msecs);
+}
+
+
+/* Send goodbye RAs before odhcpd exits, keeping the prefixes, which may come back */
+void router_shutdown(void)
+{
+	struct interface *iface;
+
+	avl_for_each_element(&interfaces, iface, avl) {
+		if (iface->router_event.uloop.fd >= 0)
+			router_send_goodbye(iface, RA_GOODBYE_EXIT);
+	}
 }
 
 

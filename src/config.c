@@ -2645,6 +2645,8 @@ int odhcpd_run(void)
 
 	uloop_run();
 
+	router_shutdown();
+
 	/* Write out any pending lease changes before exiting */
 	statefiles_write();
 

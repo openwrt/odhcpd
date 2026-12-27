@@ -150,6 +150,12 @@ int router_setup_interface(struct interface *iface, bool enable)
 			iface->ra_sent = 0;
 			odhcpd_register(&iface->router_event);
 		} else {
+			enum ra_role role = router_ra_role(iface);
+
+			/* Say goodbye in the old role, which the first RA as a server replaces */
+			if (role != iface->ra_role && role != RA_ROLE_SERVER)
+				router_send_goodbye(iface, RA_GOODBYE_STOP);
+
 			uloop_timeout_cancel(&iface->timer_rs);
 			iface->timer_rs.cb = NULL;
 

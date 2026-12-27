@@ -869,21 +869,16 @@ static void handle_client_request(void *addr, void *data, size_t len,
 			return;
 	}
 
-	if (iov[IOV_NESTED].iov_len > 0) /* Update length */
-		update_nested_message(data, len, 0, iov[IOV_DEST].iov_len + iov[IOV_MAXRT].iov_len +
-				      iov[IOV_RAPID_COMMIT].iov_len + iov[IOV_DNS].iov_len +
-				      iov[IOV_DNS_ADDR].iov_len + iov[IOV_SEARCH].iov_len +
-				      iov[IOV_SEARCH_DOMAIN].iov_len + iov[IOV_PDBUF].iov_len +
-				      iov[IOV_DHCPV4O6_SERVER].iov_len +
-				      iov[IOV_DHCPV6_RAW].iov_len +
-				      iov[IOV_NTP].iov_len + iov[IOV_NTP_ADDR].iov_len +
-				      iov[IOV_SNTP].iov_len + iov[IOV_SNTP_ADDR].iov_len +
-				      iov[IOV_POSIX_TZ].iov_len + iov[IOV_POSIX_TZ_STR].iov_len +
-				      iov[IOV_TZDB_TZ].iov_len + iov[IOV_TZDB_TZ_STR].iov_len +
-				      iov[IOV_CAPT_PORTAL].iov_len + iov[IOV_CAPT_PORTAL_URI].iov_len +
-				      iov[IOV_DNR].iov_len + iov[IOV_BOOTFILE_URL].iov_len +
-				      iov[IOV_ADDR_REG_ENABLE].iov_len -
-				      (4 + opts_end - opts));
+	if (iov[IOV_NESTED].iov_len > 0) { /* Update length */
+		size_t reply_len = 0;
+
+		/* The client's reply is everything between these two */
+		for (size_t i = IOV_NESTED + 1; i < IOV_RELAY_MSG; i++)
+			reply_len += iov[i].iov_len;
+
+		update_nested_message(data, len, 0,
+				      (ssize_t)reply_len - (4 + (opts_end - opts)));
+	}
 
 	debug("Sending a DHCPv6-%s on %s", iov[IOV_NESTED].iov_len ? "relay-reply" : "reply", iface->name);
 

@@ -195,6 +195,12 @@ enum odhcpd_mode {
 };
 
 
+enum ra_router_state {
+	RA_ROUTER_DEFAULT,	// announced as a default router
+	RA_ROUTER_NO_ROUTE,	// not announced, there is no default route
+	RA_ROUTER_NO_PREFIX,	// not announced, there is no public prefix
+};
+
 enum odhcpd_assignment_flags {
 	OAF_DHCPV6_NA		= (1 << 0),
 	OAF_DHCPV6_PD		= (1 << 1),
@@ -425,6 +431,7 @@ struct interface {
 	struct odhcpd_event router_event;
 	struct uloop_timeout timer_rs;
 	uint32_t ra_sent;
+	enum ra_router_state ra_router_state;	// as of the last RA
 
 	// DHCPv6 runtime data
 	struct odhcpd_event dhcpv6_event;

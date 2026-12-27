@@ -599,6 +599,7 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 	int msecs, hlim = iface->ra_hoplimit;
 	bool default_route = false;
 	bool valid_prefix = false;
+	enum ra_router_state router_state;
 	char buf[INET6_ADDRSTRLEN];
 
 	router_clear_expired_ra_pio(now, iface);
@@ -862,14 +863,23 @@ static int send_router_advert(struct interface *iface, const struct in6_addr *fr
 
 	if (default_route && valid_prefix) {
 		adv.h.nd_ra_router_lifetime = htons(ra_lifetime < UINT16_MAX ? ra_lifetime : UINT16_MAX);
+		router_state = RA_ROUTER_DEFAULT;
 	} else {
 		adv.h.nd_ra_router_lifetime = 0;
+		router_state = default_route ? RA_ROUTER_NO_PREFIX : RA_ROUTER_NO_ROUTE;
+	}
 
-		if (default_route)
+	/* Log a change, not every RA */
+	if (router_state != iface->ra_router_state) {
+		if (router_state == RA_ROUTER_NO_PREFIX)
 			warn("A default route is present but there is no public prefix "
 			     "on %s thus we announce no default route by setting ra_lifetime to 0!", iface->name);
+		else if (router_state == RA_ROUTER_NO_ROUTE)
+			warn("No default route present, setting ra_lifetime to 0 on %s!", iface->name);
 		else
-			warn("No default route present, setting ra_lifetime to 0!");
+			info("Announcing a default route on %s again", iface->name);
+
+		iface->ra_router_state = router_state;
 	}
 
 	debug("Using a RA lifetime of %d seconds on %s", ntohs(adv.h.nd_ra_router_lifetime), iface->name);

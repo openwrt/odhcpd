@@ -295,10 +295,12 @@ static int calc_adv_interval(struct interface *iface, uint32_t lowest_found_life
 	uint32_t minival = iface->ra_mininterval;
 	int msecs;
 
-	*maxival = iface->ra_maxinterval;
+	/* Leave time to repeat an RA before the shortest prefix expires. */
+	*maxival = min(iface->ra_maxinterval, max(4U, lowest_found_lifetime / 3));
 
-	if (*maxival > lowest_found_lifetime)
-		*maxival = lowest_found_lifetime;
+	/* The prefix can lower the maximum after config parsing (RFC 4861 §6.2.1). */
+	if (minival > *maxival * 3 / 4)
+		minival = max(MinRtrAdvInterval, *maxival / 3);
 
 	odhcpd_urandom(&msecs, sizeof(msecs));
 	msecs = (labs(msecs) % ((*maxival != minival) ? (*maxival - minival)*1000 : 500)) +

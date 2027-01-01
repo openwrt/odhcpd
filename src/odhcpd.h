@@ -195,6 +195,12 @@ enum odhcpd_mode {
 	MODE_HYBRID
 };
 
+enum ra_role {
+	RA_ROLE_NONE,		// no RAs sent, e.g. on a relay master
+	RA_ROLE_SERVER,		// own RAs
+	RA_ROLE_RELAY,		// RAs relayed from the master
+};
+
 
 enum odhcpd_assignment_flags {
 	OAF_DHCPV6_NA		= (1 << 0),
@@ -425,6 +431,10 @@ struct interface {
 	struct odhcpd_event router_event;
 	struct uloop_timeout timer_rs;
 	uint32_t ra_sent;
+	enum ra_role ra_role;		// role the RA socket was set up for
+	bool have_link_local;
+	struct ra_pio *pios;		// RA PIOs - RFC9096
+	size_t pio_cnt;
 
 	// DHCPv6 runtime data
 	struct odhcpd_event dhcpv6_event;
@@ -493,7 +503,6 @@ struct interface {
 	uint8_t pref64_plc;
 	uint32_t pref64_prefix[3];
 	bool no_dynamic_dhcp;
-	bool have_link_local;
 	uint8_t pio_filter_length;
 	struct in6_addr pio_filter_addr;
 	int default_router;
@@ -560,8 +569,6 @@ struct interface {
 	size_t dnr_cnt;
 
 	// RA PIO - RFC9096
-	struct ra_pio *pios;
-	size_t pio_cnt;
 	bool pio_update;
 
 	// Hosts file directory, overriding the global one
@@ -819,6 +826,7 @@ static inline void dhcpv4_end_lease(struct dhcpv4_lease *lease) {
 #endif /* DHCPV4_SUPPORT */
 
 int router_setup_interface(struct interface *iface, bool enable);
+void router_shutdown(void);
 int dhcpv6_setup_interface(struct interface *iface, bool enable);
 size_t dhcpv6_get_server_duid(const struct interface *iface, uint8_t duid[DUID_MAX_LEN]);
 void dhcpv6_reg_handle_inform(struct interface *iface, struct sockaddr_in6 *src,

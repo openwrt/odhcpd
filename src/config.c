@@ -390,7 +390,6 @@ static void clean_interface(struct interface *iface)
 		free(iface->dnr[i].svc);
 	}
 	free(iface->dnr);
-	free(iface->pios);
 	memset(&iface->ra, 0, sizeof(*iface) - offsetof(struct interface, ra));
 	set_interface_defaults(iface);
 }
@@ -410,6 +409,7 @@ static void close_interface(struct interface *iface)
 
 	statefiles_close_interface(iface);
 	clean_interface(iface);
+	free(iface->pios);
 	free(iface->oaddrs4);
 	free(iface->addr6);
 	free(iface->ifname);
@@ -2707,6 +2707,8 @@ int odhcpd_run(void)
 		return EXIT_FAILURE;
 
 	uloop_run();
+
+	router_shutdown();
 
 	/* Write out any pending lease changes before exiting */
 	statefiles_write();

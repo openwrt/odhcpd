@@ -237,10 +237,11 @@ int odhcpd_get_flags(const struct interface *iface)
 }
 
 
-/* Forwards a packet on a specific interface with optional source address */
-ssize_t odhcpd_send_with_src(int socket, struct sockaddr_in6 *dest,
+/* Send a packet, logging a failure as an error unless quiet */
+static ssize_t odhcpd_sendmsg(int socket, struct sockaddr_in6 *dest,
 		struct iovec *iov, size_t iov_len,
-		const struct interface *iface, const struct in6_addr *src_addr)
+		const struct interface *iface, const struct in6_addr *src_addr,
+		bool quiet)
 {
 	/* Construct headers */
 	uint8_t cmsg_buf[CMSG_SPACE(sizeof(struct in6_pktinfo))] = {0};
@@ -275,13 +276,24 @@ ssize_t odhcpd_send_with_src(int socket, struct sockaddr_in6 *dest,
 	inet_ntop(AF_INET6, &dest->sin6_addr, ipbuf, sizeof(ipbuf));
 
 	ssize_t sent = sendmsg(socket, &msg, MSG_DONTWAIT);
-	if (sent < 0)
+	if (sent < 0 && quiet)
+		debug("Failed to send to %s%%%s@%s (%m)",
+		      ipbuf, iface->name, iface->ifname);
+	else if (sent < 0)
 		error("Failed to send to %s%%%s@%s (%m)",
 		      ipbuf, iface->name, iface->ifname);
 	else
 		debug("Sent %zd bytes to %s%%%s@%s",
 		      sent, ipbuf, iface->name, iface->ifname);
 	return sent;
+}
+
+/* Forwards a packet on a specific interface with optional source address */
+ssize_t odhcpd_send_with_src(int socket, struct sockaddr_in6 *dest,
+		struct iovec *iov, size_t iov_len,
+		const struct interface *iface, const struct in6_addr *src_addr)
+{
+	return odhcpd_sendmsg(socket, dest, iov, iov_len, iface, src_addr, false);
 }
 
 /* Forwards a packet on a specific interface */
@@ -345,14 +357,18 @@ ssize_t odhcpd_try_send_with_src(int socket, struct sockaddr_in6 *dest,
 		struct iovec *iov, size_t iov_len,
 		struct interface *iface)
 {
-	struct in6_addr src_addr;
+	struct in6_addr src_addr, *src = NULL;
+	ssize_t sent;
 
-	if (iface->ndp_from_link_local && odhcpd_get_interface_linklocal_addr(iface, &src_addr)) {
-		return odhcpd_send_with_src(socket, dest, iov, iov_len, iface, &src_addr);
-	} else {
-		/* Fall back to default behavior if no link-local address is available or flag is disabled */
-		return odhcpd_send(socket, dest, iov, iov_len, iface);
-	}
+	/* Send from the link-local address if there is one and the flag is set */
+	if (iface->ndp_from_link_local && odhcpd_get_interface_linklocal_addr(iface, &src_addr))
+		src = &src_addr;
+
+	/* Log a repeated failure only once */
+	sent = odhcpd_sendmsg(socket, dest, iov, iov_len, iface, src, iface->send_failed);
+	iface->send_failed = sent < 0;
+
+	return sent;
 }
 
 /* Return whether to announce the local NTP server on the interface */
